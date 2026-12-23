@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Components/ActorComponent.h"
+#include "Components/SceneComponent.h"
 #include "GrabComponent.generated.h"
 
 class UPhysicsHandleComponent;
@@ -17,7 +17,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnGrabStateChanged, UPrimitiveCompo
  * using a server-authoritative Physics Handle so both players see items in each other's hands.
  */
 UCLASS(ClassGroup=(Custom), Blueprintable, meta=(BlueprintSpawnableComponent))
-class AISLE_RUSH_API UGrabComponent : public UActorComponent
+class AISLE_RUSH_API UGrabComponent : public USceneComponent
 {
 	GENERATED_BODY()
 
@@ -32,9 +32,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Grab", meta=(ClampMin="1.0"))
 	float GrabRadius = 30.0f;
 
-	/** Distance in front of the camera where the grabbed object is held */
+	/** Distance in front of the camera where the grabbed object is held (used when bUseTransformAsHoldPoint is false) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Grab", meta=(ClampMin="50.0"))
 	float HoldDistance = 150.0f;
+
+	/** If true, uses this component's manual Transform (Location & Rotation) relative to the camera as the hold point */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Grab")
+	bool bUseTransformAsHoldPoint = true;
+
+	/** Extra local offset added to the hold position */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Grab")
+	FVector HoldOffset = FVector::ZeroVector;
 
 	/** Trace channel used to find grabbable objects */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Grab")
@@ -68,6 +76,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Grab")
 	bool TryGrab();
 
+	/** Directly grabs a specific primitive component (used by inventory equip). Server/authority only. */
+	UFUNCTION(BlueprintCallable, Category="Grab")
+	bool GrabComponentDirectly(UPrimitiveComponent* TargetComponent);
+
 	/** Releases the currently held object, if any */
 	UFUNCTION(BlueprintCallable, Category="Grab")
 	void Release();
@@ -95,6 +107,18 @@ public:
 	/** Returns the currently grabbed primitive component, or nullptr */
 	UFUNCTION(BlueprintPure, Category="Grab")
 	UPrimitiveComponent* GetGrabbedComponent() const;
+
+	/** Returns the grabbable actor currently under the center crosshair, or nullptr */
+	UFUNCTION(BlueprintPure, Category="Grab")
+	AActor* GetLookAtActor() const { return CurrentLookAtActor; }
+
+	/** Returns the display name of the product currently under the crosshair */
+	UFUNCTION(BlueprintPure, Category="Grab")
+	FText GetLookAtProductName() const { return CurrentLookAtName; }
+
+	/** Returns true when the center crosshair is aimed at a grabbable object */
+	UFUNCTION(BlueprintPure, Category="Grab")
+	bool IsLookingAtGrabbable() const { return bIsLookingAtGrabbable; }
 
 protected:
 	virtual void BeginPlay() override;
@@ -134,9 +158,19 @@ private:
 	bool bHasServerView = false;
 	float AimSendAccumulator = 0.0f;
 
+	UPROPERTY()
+	TObjectPtr<AActor> CurrentLookAtActor = nullptr;
+
+	FText CurrentLookAtName = FText::GetEmpty();
+	bool bIsLookingAtGrabbable = false;
+
 	UPhysicsHandleComponent* GetOrCreatePhysicsHandle();
 	bool GetLocalViewPoint(FVector& OutLocation, FRotator& OutRotation) const;
 	bool GetServerViewPoint(FVector& OutLocation, FRotator& OutRotation) const;
+	bool IsGrabbableComponent(const UPrimitiveComponent* Comp, const AActor* Actor) const;
+	bool FindGrabbableTarget(const FVector& Start, const FRotator& ViewRotation, FHitResult& OutHit, bool bAllowDebugDraw) const;
+	void UpdateLookAtTarget();
+	FText ResolveActorDisplayName(const AActor* Actor) const;
 	bool TryGrabInternal(const FVector& Start, const FRotator& ViewRotation);
 	void ReleaseInternal();
 	void ThrowInternal(const FVector& ViewLocation, const FRotator& ViewRotation, float ImpulseStrength);

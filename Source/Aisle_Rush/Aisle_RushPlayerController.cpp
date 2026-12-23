@@ -5,7 +5,9 @@
 #include "Aisle_RushGameMode.h"
 #include "Aisle_RushGameState.h"
 #include "Aisle_RushPlayerState.h"
+#include "AisleRushTestBot.h"
 #include "Aisle_Rush.h"
+#include "EngineUtils.h"
 #include "Blueprint/UserWidget.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -695,4 +697,70 @@ void AAisle_RushPlayerController::FinishMatch1v1()
 void AAisle_RushPlayerController::AddPrice1v1(float Amount)
 {
 	RequestAddPrice(Amount, 1);
+}
+
+void AAisle_RushPlayerController::SpawnBot()
+{
+	UWorld* World = GetWorld();
+	if (!World || !HasAuthority())
+	{
+		return;
+	}
+
+	APawn* MyPawn = GetPawn();
+	FVector SpawnLoc = MyPawn ? MyPawn->GetActorLocation() + MyPawn->GetActorForwardVector() * 350.0f + FVector(0.0f, 0.0f, 20.0f) : FVector(0.0f, 0.0f, 120.0f);
+	FRotator SpawnRot = MyPawn ? MyPawn->GetActorRotation() : FRotator::ZeroRotator;
+
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+
+	AAisleRushTestBot* Bot = World->SpawnActor<AAisleRushTestBot>(AAisleRushTestBot::StaticClass(), SpawnLoc, SpawnRot, Params);
+	if (Bot)
+	{
+		Bot->PatrolDirection = MyPawn ? MyPawn->GetActorRightVector() : FVector(1.0f, 0.0f, 0.0f);
+		Bot->ResetPatrolOrigin();
+	}
+}
+
+void AAisle_RushPlayerController::TestStunBot(float Duration)
+{
+	if (!GetWorld() || !HasAuthority())
+	{
+		return;
+	}
+
+	for (TActorIterator<AAisleRushTestBot> It(GetWorld()); It; ++It)
+	{
+		It->ApplyStun(Duration);
+	}
+}
+
+void AAisle_RushPlayerController::TestSpeedBot(float Multiplier, float Duration)
+{
+	if (!GetWorld() || !HasAuthority())
+	{
+		return;
+	}
+
+	for (TActorIterator<AAisleRushTestBot> It(GetWorld()); It; ++It)
+	{
+		It->ApplySpeedBoost(Multiplier, Duration);
+	}
+}
+
+void AAisle_RushPlayerController::TestKnockbackBot(float Strength)
+{
+	if (!GetWorld() || !HasAuthority())
+	{
+		return;
+	}
+
+	const APawn* MyPawn = GetPawn();
+	const FVector PushDir = MyPawn ? MyPawn->GetActorForwardVector().GetSafeNormal2D() : FVector::ForwardVector;
+	const FVector Impulse = (PushDir * Strength) + FVector(0.0f, 0.0f, Strength * 0.4f);
+
+	for (TActorIterator<AAisleRushTestBot> It(GetWorld()); It; ++It)
+	{
+		It->ApplyKnockback(Impulse);
+	}
 }

@@ -36,11 +36,13 @@ void AProductItem::BeginPlay()
 
 	if (ProductData.Mesh)
 	{
-		ApplyProductData(ProductData);
+		UStaticMeshComponent* MeshComp = GetStaticMeshComponent();
+		const bool bWasSimulating = MeshComp ? MeshComp->IsSimulatingPhysics() : true;
+		ApplyProductData(ProductData, bWasSimulating);
 	}
 }
 
-void AProductItem::ApplyProductData(const FProductData& NewData)
+void AProductItem::ApplyProductData(const FProductData& NewData, bool bSimulatePhysics)
 {
 	ProductData = NewData;
 
@@ -61,12 +63,29 @@ void AProductItem::ApplyProductData(const FProductData& NewData)
 	MeshComp->SetCollisionProfileName(TEXT("PhysicsActor"));
 	MeshComp->SetGenerateOverlapEvents(true);
 	MeshComp->SetNotifyRigidBodyCollision(true);
-	MeshComp->SetSimulatePhysics(true);
+	MeshComp->SetSimulatePhysics(bSimulatePhysics);
 	MeshComp->SetMassOverrideInKg(NAME_None, ProductData.MassInKg, true);
 	MeshComp->SetLinearDamping(1.5f);
 	MeshComp->SetAngularDamping(2.5f);
 
 	Tags.AddUnique(FName("Grabbable"));
+}
+
+void AProductItem::MarkAsThrown(AActor* InThrower, float MaxActiveDuration)
+{
+	bWasThrown = true;
+	ThrowerActor = InThrower;
+	if (UWorld* World = GetWorld())
+	{
+		ThrowExpireTime = World->GetTimeSeconds() + FMath::Max(0.1f, MaxActiveDuration);
+	}
+}
+
+void AProductItem::ClearThrownState()
+{
+	bWasThrown = false;
+	ThrowerActor = nullptr;
+	ThrowExpireTime = 0.0f;
 }
 
 void AProductItem::HandleProductHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit)
@@ -76,8 +95,8 @@ void AProductItem::HandleProductHit(UPrimitiveComponent* HitComp, AActor* OtherA
 		return;
 	}
 
-	AAisle_RushCharacter* HitCharacter = Cast<AAisle_RushCharacter>(OtherActor);
-	if (!HitCharacter)
+	// Only trigger when actively thrown by a player
+	if (!bWasThrown)
 	{
 		return;
 	}
@@ -89,19 +108,44 @@ void AProductItem::HandleProductHit(UPrimitiveComponent* HitComp, AActor* OtherA
 	}
 
 	const float CurrentTime = World->GetTimeSeconds();
-	if (CurrentTime - LastEffectTime < EffectCooldown)
+	if (CurrentTime > ThrowExpireTime)
 	{
+		ClearThrownState();
 		return;
 	}
 
 	const float ImpulseMagnitude = NormalImpulse.Size();
 	const float ImpactSpeed = GetVelocity().Size();
+
+	AAisle_RushCharacter* HitCharacter = Cast<AAisle_RushCharacter>(OtherActor);
+	if (!HitCharacter)
+	{
+		// Disarm once the thrown object slows down on the ground/wall
+		if (ImpactSpeed < ProductData.HitImpulseThreshold * 0.5f)
+		{
+			ClearThrownState();
+		}
+		return;
+	}
+
+	// Never affect the player who threw this item
+	if (ThrowerActor.IsValid() && HitCharacter == ThrowerActor.Get())
+	{
+		return;
+	}
+
+	if (CurrentTime - LastEffectTime < EffectCooldown)
+	{
+		return;
+	}
+
 	if (ImpulseMagnitude < ProductData.HitImpulseThreshold && ImpactSpeed < ProductData.HitImpulseThreshold)
 	{
 		return;
 	}
 
 	LastEffectTime = CurrentTime;
+	ClearThrownState();
 	OnProductHitPlayer(HitCharacter, ImpulseMagnitude);
 }
 
@@ -117,6 +161,7 @@ void AProductItem::OnProductHitPlayer_Implementation(AActor* HitPlayer, float Im
 	{
 	case EProductEffectType::Stun:
 		HitCharacter->ApplyStun(ProductData.EffectDuration);
+		Destroy();
 		break;
 
 	case EProductEffectType::SpeedBoost:

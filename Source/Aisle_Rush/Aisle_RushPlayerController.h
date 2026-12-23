@@ -86,6 +86,18 @@ public:
 	UFUNCTION(Exec)
 	void AddPrice1v1(float Amount);
 
+	UFUNCTION(Exec)
+	void SpawnBot();
+
+	UFUNCTION(Exec)
+	void TestStunBot(float Duration = 2.0f);
+
+	UFUNCTION(Exec)
+	void TestSpeedBot(float Multiplier = 2.0f, float Duration = 4.0f);
+
+	UFUNCTION(Exec)
+	void TestKnockbackBot(float Strength = 800.0f);
+
 protected:
 
 	/** Input Mapping Contexts */

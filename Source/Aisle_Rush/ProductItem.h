@@ -29,7 +29,19 @@ public:
 
 	/** Configures mesh, scale, physics, mass, damping, hit events, and Grabbable tag from ProductData. */
 	UFUNCTION(BlueprintCallable, Category = "Product")
-	void ApplyProductData(const FProductData& NewData);
+	void ApplyProductData(const FProductData& NewData, bool bSimulatePhysics = true);
+
+	/** Marks this product as actively thrown by InThrower so it can affect another player on impact. */
+	UFUNCTION(BlueprintCallable, Category = "Product|Ability")
+	void MarkAsThrown(AActor* InThrower, float MaxActiveDuration = 4.0f);
+
+	/** Disarms the thrown state so lying/resting items never trigger effects when walked on. */
+	UFUNCTION(BlueprintCallable, Category = "Product|Ability")
+	void ClearThrownState();
+
+	/** Returns true while this product is armed from a player throw. */
+	UFUNCTION(BlueprintPure, Category = "Product|Ability")
+	bool IsArmedFromThrow() const { return bWasThrown; }
 
 	/** Override in Blueprint child classes to add custom abilities/VFX/SFX when hitting a player. */
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Product|Ability")
@@ -59,4 +71,7 @@ protected:
 
 private:
 	float LastEffectTime = -100.0f;
+	bool bWasThrown = false;
+	float ThrowExpireTime = 0.0f;
+	TWeakObjectPtr<AActor> ThrowerActor;
 };

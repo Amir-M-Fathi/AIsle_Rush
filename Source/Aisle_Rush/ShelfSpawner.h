@@ -57,6 +57,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shelf Spawner|Layout")
 	float VerticalPadding = 2.0f;
 
+	/** If true, spawned products stay still on shelves until grabbed (prevents physics popping/falling) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shelf Spawner")
+	bool bLockProductsOnShelf = true;
+
 	/** Clears previous spawns and randomly populates every matching shelf */
 	UFUNCTION(BlueprintCallable, Category = "Shelf Spawner")
 	void RespawnAllProducts();

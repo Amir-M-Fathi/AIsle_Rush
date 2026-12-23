@@ -2,6 +2,7 @@
 
 #include "Aisle_RushGameMode.h"
 #include "Aisle_RushGameState.h"
+#include "Aisle_RushHUD.h"
 #include "Aisle_RushPlayerState.h"
 #include "ShelfSpawner.h"
 #include "Engine/World.h"
@@ -13,6 +14,7 @@ AAisle_RushGameMode::AAisle_RushGameMode()
 {
 	GameStateClass = AAisle_RushGameState::StaticClass();
 	PlayerStateClass = AAisle_RushPlayerState::StaticClass();
+	HUDClass = AAisle_RushHUD::StaticClass();
 	bUseSeamlessTravel = false;
 }
 
