@@ -13,8 +13,8 @@ class UCameraComponent;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnGrabStateChanged, UPrimitiveComponent*, GrabbedComponent);
 
 /**
- * Reusable component that lets a character grab and carry physics objects
- * using a Physics Handle and a trace from the camera viewpoint.
+ * Reusable, network-replicated component that lets a character grab and carry physics objects
+ * using a server-authoritative Physics Handle so both players see items in each other's hands.
  */
 UCLASS(ClassGroup=(Custom), Blueprintable, meta=(BlueprintSpawnableComponent))
 class AISLE_RUSH_API UGrabComponent : public UActorComponent
@@ -99,6 +99,22 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	UFUNCTION(Server, Reliable)
+	void Server_RequestGrab(FVector ViewLocation, FRotator ViewRotation);
+
+	UFUNCTION(Server, Reliable)
+	void Server_RequestRelease();
+
+	UFUNCTION(Server, Reliable)
+	void Server_RequestThrow(FVector ViewLocation, FRotator ViewRotation, float ImpulseStrength);
+
+	UFUNCTION(Server, Unreliable)
+	void Server_UpdateAim(FVector ViewLocation, FRotator ViewRotation);
+
+	UFUNCTION()
+	void OnRep_ReplicatedGrabbedComponent();
 
 private:
 	UPROPERTY()
@@ -107,6 +123,22 @@ private:
 	UPROPERTY()
 	UCameraComponent* CachedCamera = nullptr;
 
+	UPROPERTY(ReplicatedUsing = OnRep_ReplicatedGrabbedComponent)
+	TObjectPtr<UPrimitiveComponent> ReplicatedGrabbedComponent = nullptr;
+
+	UPROPERTY()
+	TObjectPtr<UPrimitiveComponent> LastNotifiedGrabbedComponent = nullptr;
+
+	FVector CachedServerViewLocation = FVector::ZeroVector;
+	FRotator CachedServerViewRotation = FRotator::ZeroRotator;
+	bool bHasServerView = false;
+	float AimSendAccumulator = 0.0f;
+
 	UPhysicsHandleComponent* GetOrCreatePhysicsHandle();
-	bool GetViewPoint(FVector& OutLocation, FRotator& OutRotation) const;
+	bool GetLocalViewPoint(FVector& OutLocation, FRotator& OutRotation) const;
+	bool GetServerViewPoint(FVector& OutLocation, FRotator& OutRotation) const;
+	bool TryGrabInternal(const FVector& Start, const FRotator& ViewRotation);
+	void ReleaseInternal();
+	void ThrowInternal(const FVector& ViewLocation, const FRotator& ViewRotation, float ImpulseStrength);
+	bool OwnerHasAuthority() const;
 };
