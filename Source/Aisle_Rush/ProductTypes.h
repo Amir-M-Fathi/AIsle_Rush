@@ -7,6 +7,20 @@
 #include "ProductTypes.generated.h"
 
 class UStaticMesh;
+class AProductItem;
+
+/**
+ * Built-in gameplay effects that a product can trigger when thrown at a player.
+ */
+UENUM(BlueprintType)
+enum class EProductEffectType : uint8
+{
+	None       UMETA(DisplayName = "None"),
+	Stun       UMETA(DisplayName = "Stun"),
+	SpeedBoost UMETA(DisplayName = "Speed Boost"),
+	Knockback  UMETA(DisplayName = "Knockback"),
+	Custom     UMETA(DisplayName = "Custom (Blueprint)")
+};
 
 /**
  * Categories of supermarket products that can be spawned on shelves.
@@ -60,4 +74,24 @@ struct AISLE_RUSH_API FProductData : public FTableRowBase
 	/** Relative spawn chance weight in ShelfSpawner (0 = disabled, higher = more common) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product", meta = (ClampMin = "0.0"))
 	float SpawnWeight = 1.0f;
+
+	/** Optional Blueprint actor class (e.g. BP_GrabbableObject or a custom ability BP) to spawn for this row */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product|Ability")
+	TSubclassOf<AActor> ItemClass;
+
+	/** Built-in effect triggered when this product hits a player hard enough */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product|Ability")
+	EProductEffectType EffectType = EProductEffectType::None;
+
+	/** Duration in seconds for Stun or SpeedBoost effects */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product|Ability", meta = (ClampMin = "0.1"))
+	float EffectDuration = 1.0f;
+
+	/** Strength multiplier for SpeedBoost or launch strength for Knockback */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product|Ability", meta = (ClampMin = "0.0"))
+	float EffectStrength = 1.5f;
+
+	/** Minimum impact impulse required to trigger the hit effect */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product|Ability", meta = (ClampMin = "0.0"))
+	float HitImpulseThreshold = 300.0f;
 };

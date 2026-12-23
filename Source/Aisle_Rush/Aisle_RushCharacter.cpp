@@ -8,6 +8,8 @@
 #include "EnhancedInputComponent.h"
 #include "InputActionValue.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Controller.h"
+#include "TimerManager.h"
 #include "GrabComponent.h"
 #include "Aisle_Rush.h"
 
@@ -72,6 +74,12 @@ void AAisle_RushCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInpu
 		{
 			EnhancedInputComponent->BindAction(GrabAction, ETriggerEvent::Started, this, &AAisle_RushCharacter::DoGrabStart);
 			EnhancedInputComponent->BindAction(GrabAction, ETriggerEvent::Completed, this, &AAisle_RushCharacter::DoGrabEnd);
+		}
+
+		// Throwing
+		if (ThrowAction)
+		{
+			EnhancedInputComponent->BindAction(ThrowAction, ETriggerEvent::Started, this, &AAisle_RushCharacter::DoThrow);
 		}
 	}
 	else
@@ -147,4 +155,103 @@ void AAisle_RushCharacter::DoGrabEnd()
 	{
 		GrabComponent->HandleGrabReleased();
 	}
+}
+
+void AAisle_RushCharacter::DoThrow()
+{
+	if (bIsStunned)
+	{
+		return;
+	}
+
+	if (GrabComponent && GrabComponent->IsHoldingObject())
+	{
+		GrabComponent->ThrowObject(ThrowStrength);
+	}
+}
+
+void AAisle_RushCharacter::ApplyStun(float Duration)
+{
+	if (Duration <= 0.0f)
+	{
+		return;
+	}
+
+	if (!bIsStunned)
+	{
+		bIsStunned = true;
+
+		if (AController* PC = GetController())
+		{
+			PC->SetIgnoreMoveInput(true);
+			PC->SetIgnoreLookInput(true);
+		}
+
+		if (GrabComponent && GrabComponent->IsHoldingObject())
+		{
+			GrabComponent->Release();
+		}
+
+		OnStunChanged.Broadcast(true);
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(StunTimerHandle, this, &AAisle_RushCharacter::EndStun, Duration, false);
+	}
+}
+
+void AAisle_RushCharacter::EndStun()
+{
+	bIsStunned = false;
+
+	if (AController* PC = GetController())
+	{
+		PC->SetIgnoreMoveInput(false);
+		PC->SetIgnoreLookInput(false);
+	}
+
+	OnStunChanged.Broadcast(false);
+}
+
+void AAisle_RushCharacter::ApplySpeedBoost(float Multiplier, float Duration)
+{
+	if (Multiplier <= 0.0f || Duration <= 0.0f)
+	{
+		return;
+	}
+
+	UCharacterMovementComponent* MoveComp = GetCharacterMovement();
+	if (!MoveComp)
+	{
+		return;
+	}
+
+	if (BaseMaxWalkSpeed <= 0.0f)
+	{
+		BaseMaxWalkSpeed = MoveComp->MaxWalkSpeed;
+	}
+
+	MoveComp->MaxWalkSpeed = BaseMaxWalkSpeed * Multiplier;
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(SpeedBoostTimerHandle, this, &AAisle_RushCharacter::EndSpeedBoost, Duration, false);
+	}
+}
+
+void AAisle_RushCharacter::EndSpeedBoost()
+{
+	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+	{
+		if (BaseMaxWalkSpeed > 0.0f)
+		{
+			MoveComp->MaxWalkSpeed = BaseMaxWalkSpeed;
+		}
+	}
+}
+
+void AAisle_RushCharacter::ApplyKnockback(FVector Impulse)
+{
+	LaunchCharacter(Impulse, true, true);
 }

@@ -68,7 +68,7 @@ void AShelfSpawner::ClearSpawnedProducts()
 		return;
 	}
 
-	for (AProductItem* Product : SpawnedProducts)
+	for (AActor* Product : SpawnedProducts)
 	{
 		if (IsValid(Product))
 		{
@@ -78,10 +78,10 @@ void AShelfSpawner::ClearSpawnedProducts()
 	SpawnedProducts.Empty();
 }
 
-TArray<AProductItem*> AShelfSpawner::GetSpawnedProducts() const
+TArray<AActor*> AShelfSpawner::GetSpawnedProducts() const
 {
-	TArray<AProductItem*> Result;
-	for (AProductItem* Product : SpawnedProducts)
+	TArray<AActor*> Result;
+	for (AActor* Product : SpawnedProducts)
 	{
 		if (IsValid(Product))
 		{
@@ -110,15 +110,15 @@ void AShelfSpawner::RespawnAllProducts()
 	TArray<FProductData*> AvailableProducts;
 	ProductDataTable->GetAllRows<FProductData>(TEXT("ShelfSpawner"), AvailableProducts);
 
-	// Keep only rows that have a valid mesh and positive spawn weight
+	// Keep rows that have either a valid Mesh or a valid ItemClass Blueprint, and positive spawn weight
 	AvailableProducts.RemoveAll([](const FProductData* Row)
 	{
-		return !Row || !Row->Mesh || Row->SpawnWeight <= 0.0f;
+		return !Row || (!Row->Mesh && !Row->ItemClass) || Row->SpawnWeight <= 0.0f;
 	});
 
 	if (AvailableProducts.Num() == 0)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("AShelfSpawner: No valid product rows with meshes and positive SpawnWeight found in DataTable."));
+		UE_LOG(LogTemp, Warning, TEXT("AShelfSpawner: No valid product rows with Mesh or ItemClass and positive SpawnWeight found in DataTable."));
 		return;
 	}
 
@@ -187,22 +187,36 @@ void AShelfSpawner::RespawnAllProducts()
 					}
 
 					// Compensate for product meshes whose pivot is offset from their bottom center
-					const FBoxSphereBounds MeshBounds = ChosenData->Mesh->GetBounds();
-					const FVector ScaledOrigin = MeshBounds.Origin * ChosenData->MeshScale;
-					const float ScaledHalfHeight = MeshBounds.BoxExtent.Z * ChosenData->MeshScale.Z;
-					const float BottomZOffset = ScaledOrigin.Z - ScaledHalfHeight;
-					SlotPos.Z -= BottomZOffset;
+					if (ChosenData->Mesh)
+					{
+						const FBoxSphereBounds MeshBounds = ChosenData->Mesh->GetBounds();
+						const FVector ScaledOrigin = MeshBounds.Origin * ChosenData->MeshScale;
+						const float ScaledHalfHeight = MeshBounds.BoxExtent.Z * ChosenData->MeshScale.Z;
+						const float BottomZOffset = ScaledOrigin.Z - ScaledHalfHeight;
+						SlotPos.Z -= BottomZOffset;
+					}
 
 					const FRotator SpawnRot(0.0f, ShelfActor->GetActorRotation().Yaw + FMath::RandRange(-10.0f, 10.0f), 0.0f);
 
 					FActorSpawnParameters SpawnParams;
 					SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
 
-					AProductItem* NewItem = World->SpawnActor<AProductItem>(SpawnClass, SlotPos, SpawnRot, SpawnParams);
-					if (NewItem)
+					UClass* RowSpawnClass = ChosenData->ItemClass ? ChosenData->ItemClass.Get() : SpawnClass;
+					AActor* NewActor = World->SpawnActor<AActor>(RowSpawnClass, SlotPos, SpawnRot, SpawnParams);
+					if (NewActor)
 					{
-						NewItem->ApplyProductData(*ChosenData);
-						SpawnedProducts.Add(NewItem);
+						if (AProductItem* NewItem = Cast<AProductItem>(NewActor))
+						{
+							NewItem->ApplyProductData(*ChosenData);
+						}
+						else if (UStaticMeshComponent* MeshComp = NewActor->FindComponentByClass<UStaticMeshComponent>())
+						{
+							if (ChosenData->Mesh)
+							{
+								MeshComp->SetStaticMesh(ChosenData->Mesh);
+							}
+						}
+						SpawnedProducts.Add(NewActor);
 					}
 				}
 			}

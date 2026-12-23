@@ -67,14 +67,14 @@ public:
 
 	/** Returns the list of currently spawned product actors */
 	UFUNCTION(BlueprintPure, Category = "Shelf Spawner")
-	TArray<AProductItem*> GetSpawnedProducts() const;
+	TArray<AActor*> GetSpawnedProducts() const;
 
 protected:
 	virtual void BeginPlay() override;
 
 private:
 	UPROPERTY()
-	TArray<TObjectPtr<AProductItem>> SpawnedProducts;
+	TArray<TObjectPtr<AActor>> SpawnedProducts;
 
 	bool DoesActorMatchShelfFilter(const AActor* Actor) const;
 };
