@@ -6,6 +6,12 @@ BP_PATH = f'{BP_FOLDER}/{BP_NAME}'
 MESH_PATH = '/Game/MyStuff/assets/character-employee'
 WALK_ANIM_PATH = '/Game/MyStuff/assets/character-employeewalk'
 
+NPC_CONFIGS = [
+    ('Bot Alex', False, 195.0, unreal.Vector(220.0, -140.0, 0.0)),
+    ('Bot Sara', True,  210.0, unreal.Vector(260.0,  140.0, 0.0)),
+    ('Bot Max',  False, 175.0, unreal.Vector(340.0,    0.0, 0.0)),
+]
+
 if not unreal.EditorAssetLibrary.does_directory_exist(BP_FOLDER):
     unreal.EditorAssetLibrary.make_directory(BP_FOLDER)
 
@@ -23,7 +29,8 @@ gen_class = bp.generated_class()
 cdo = unreal.get_default_object(gen_class)
 
 cdo.set_editor_property('patrol_distance', 120.0)
-cdo.set_editor_property('bot_walk_speed', 160.0)
+cdo.set_editor_property('bot_walk_speed', 190.0)
+cdo.set_editor_property('collect_products', True)
 
 mesh_asset = unreal.load_asset(MESH_PATH)
 walk_anim = unreal.load_asset(WALK_ANIM_PATH)
@@ -54,24 +61,27 @@ unreal.EditorAssetLibrary.save_loaded_asset(bp, only_if_is_dirty=False)
 print('Compiled and saved:', BP_PATH)
 
 eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-existing_bots = [a for a in eas.get_all_level_actors() if a.get_class() == gen_class]
-for old_bot in existing_bots:
+for old_bot in [a for a in eas.get_all_level_actors() if a.get_class() == gen_class]:
     eas.destroy_actor(old_bot)
 
-spawn_loc = unreal.Vector(0.0, 0.0, 120.0)
-spawn_rot = unreal.Rotator(0.0, 0.0, 0.0)
+base_loc = unreal.Vector(0.0, 0.0, 120.0)
+base_rot = unreal.Rotator(0.0, 0.0, 0.0)
 for a in eas.get_all_level_actors():
     if isinstance(a, unreal.PlayerStart):
-        spawn_loc = a.get_actor_location() + a.get_actor_forward_vector() * 200.0
-        spawn_rot = a.get_actor_rotation()
+        base_loc = a.get_actor_location()
+        base_rot = a.get_actor_rotation()
         break
 
-bot = eas.spawn_actor_from_class(gen_class, spawn_loc, spawn_rot)
-if bot:
-    bot.set_actor_label('BP_TestBot_1')
-    bot.set_editor_property('patrol_distance', 120.0)
-    bot.set_editor_property('bot_walk_speed', 160.0)
-    print('Spawned BP_TestBot_1 at:', spawn_loc)
+for idx, (npc_name, prefer_high, speed, offset) in enumerate(NPC_CONFIGS, start=1):
+    spawn_loc = base_loc + offset
+    bot = eas.spawn_actor_from_class(gen_class, spawn_loc, base_rot)
+    if bot:
+        bot.set_actor_label(f'BP_NPC_{idx}')
+        bot.set_editor_property('npc_display_name', npc_name)
+        bot.set_editor_property('prefer_high_price', prefer_high)
+        bot.set_editor_property('bot_walk_speed', speed)
+        bot.set_editor_property('collect_products', True)
+        print(f'Spawned {npc_name} at {spawn_loc} (prefer_high={prefer_high}, speed={speed})')
 
 unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).save_current_level()
 print('Saved current level!')

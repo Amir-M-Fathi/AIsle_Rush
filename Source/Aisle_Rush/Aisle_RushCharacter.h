@@ -64,7 +64,19 @@ protected:
 	UPROPERTY(EditAnywhere, Category ="Input")
 	UInputAction* ThrowAction;
 
-	/** Impulse strength used when throwing a grabbed object */
+	/** Minimum impulse strength for a quick right-click throw */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category ="Grab", meta=(ClampMin="100.0"))
+	float MinThrowStrength = 800.0f;
+
+	/** Maximum impulse strength when fully charged by holding right-click */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category ="Grab", meta=(ClampMin="100.0"))
+	float MaxThrowStrength = 2600.0f;
+
+	/** Seconds to hold right-click to reach 100% throw charge */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category ="Grab", meta=(ClampMin="0.1"))
+	float MaxChargeTime = 1.5f;
+
+	/** Impulse strength fallback for direct DoThrow() calls */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category ="Grab", meta=(ClampMin="100.0"))
 	float ThrowStrength = 1200.0f;
 
@@ -111,53 +123,74 @@ protected:
 	UFUNCTION(BlueprintCallable, Category="Input")
 	virtual void DoGrabEnd();
 
-	/** Handles throw/consume input (right mouse press) */
+	/** Handles throw/consume start (right mouse press) */
 	UFUNCTION(BlueprintCallable, Category="Input")
 	virtual void DoThrow();
 
-	UFUNCTION(Server, Reliable)
-	void Server_ConsumeHeldProduct();
+	/** Handles releasing right mouse button to throw with accumulated charge */
+	UFUNCTION(BlueprintCallable, Category="Input")
+	virtual void DoThrowRelease();
+
+	virtual void Tick(float DeltaTime) override;
 
 	bool ConsumeHeldProductInternal();
 
 	bool bIsStunned = false;
 	bool bHasShield = false;
-	float BaseMaxWalkSpeed = 0.0f;
-	float ActiveSpeedMultiplier = 1.0f;
+	bool bIsChargingThrow = false;
+	float ThrowChargeTime = 0.0f;
 	FTimerHandle StunTimerHandle;
-	FTimerHandle SpeedBoostTimerHandle;
 	FTimerHandle ShieldTimerHandle;
 
 	void EndStun();
-	void EndSpeedBoost();
 	void EndShield();
+	void ResetThrowCharge();
 
 protected:
 
 	/** Set up input action bindings */
 	virtual void SetupPlayerInputComponent(UInputComponent* InputComponent) override;
-	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
-
-	UFUNCTION(Server, Reliable)
-	void Server_UseInventorySlot(int32 SlotIndex);
 
 	void UseInventorySlotInternal(int32 SlotIndex);
 	void UseInventorySlot0();
 	void UseInventorySlot1();
 
-	UPROPERTY(Replicated)
+	UPROPERTY()
 	TObjectPtr<AActor> InventorySlot0 = nullptr;
 
-	UPROPERTY(Replicated)
+	UPROPERTY()
 	TObjectPtr<AActor> InventorySlot1 = nullptr;
 
 	/** Which inventory slot is currently equipped in hand (-1 = none / world item) */
-	UPROPERTY(Replicated)
+	UPROPERTY()
 	int32 ActiveInventorySlot = -1;
 
 	void StashActorInSlot(AActor* Actor, TObjectPtr<AActor>& SlotRef);
 	void EquipActorFromSlot(int32 SlotIndex, TObjectPtr<AActor>& SlotRef);
 	
+
+	/** Grabs/releases the nearest shopping cart (bound to Gamepad Y / Triangle) */
+	UFUNCTION(BlueprintCallable, Category="Cart")
+	void DoCartInteract();
+
+	/** Returns the shopping cart currently being pushed by this character, or nullptr */
+	UFUNCTION(BlueprintPure, Category="Cart")
+	AActor* GetHeldCart() const { return HeldCart.Get(); }
+
+	/** Yaw rotation offset (degrees) applied when pushing BP_ShoppingCart with Gamepad Y/Triangle (adjust to 90, -90, 0, or 180 so handles face you) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cart")
+	float CartHeldYawOffset = 90.0f;
+
+	/** Extra Z adjustment (cm) applied while pushing BP_ShoppingCart with Gamepad */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cart")
+	float CartHeldZAdjust = 0.0f;
+
+protected:
+	UPROPERTY()
+	TWeakObjectPtr<AActor> HeldCart;
+
+	float HeldCartForwardDistance = 120.0f;
+	float HeldCartZOffset = 0.0f;
 
 public:
 
@@ -173,10 +206,6 @@ public:
 	/** Stuns the character (disables movement and look input) for Duration seconds */
 	UFUNCTION(BlueprintCallable, Category="Effects")
 	void ApplyStun(float Duration = 1.0f);
-
-	/** Temporarily multiplies MaxWalkSpeed for Duration seconds */
-	UFUNCTION(BlueprintCallable, Category="Effects")
-	void ApplySpeedBoost(float Multiplier = 1.5f, float Duration = 3.0f);
 
 	/** Grants immunity against Stun and Knockback for Duration seconds */
 	UFUNCTION(BlueprintCallable, Category="Effects")
@@ -198,17 +227,17 @@ public:
 	UFUNCTION(BlueprintPure, Category="Effects")
 	float GetRemainingStunTime() const;
 
-	/** Remaining speed boost duration in seconds (0 if inactive) */
-	UFUNCTION(BlueprintPure, Category="Effects")
-	float GetRemainingSpeedBoostTime() const;
-
 	/** Remaining shield duration in seconds (0 if inactive) */
 	UFUNCTION(BlueprintPure, Category="Effects")
 	float GetRemainingShieldTime() const;
 
-	/** Current active speed multiplier (1.0 if inactive) */
-	UFUNCTION(BlueprintPure, Category="Effects")
-	float GetActiveSpeedMultiplier() const { return ActiveSpeedMultiplier; }
+	/** Returns true while right-click is being held to charge a throw */
+	UFUNCTION(BlueprintPure, Category="Grab")
+	bool IsChargingThrow() const { return bIsChargingThrow; }
+
+	/** Returns normalized throw charge progress (0.0 to 1.0) */
+	UFUNCTION(BlueprintPure, Category="Grab")
+	float GetThrowChargeRatio() const;
 
 	/** Stores the held item in slot (0 or 1), or swaps/equips the stored item back into the hand */
 	UFUNCTION(BlueprintCallable, Category="Inventory")

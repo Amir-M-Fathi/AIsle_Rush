@@ -1,0 +1,62 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "CartScoreTrackerComponent.generated.h"
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCartScoreUpdated, float, TotalPrice, int32, ItemCount);
+
+/**
+ * Lightweight runtime component attached to ANY BP_ShoppingCart actor.
+ * Scans AProductItem actors inside the cart's bounding box, keeps the owner's
+ * GameState score in sync, and broadcasts OnCartScoreUpdated for UMG widgets.
+ */
+UCLASS(ClassGroup=(Custom), Blueprintable, meta=(BlueprintSpawnableComponent))
+class AISLE_RUSH_API UCartScoreTrackerComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UCartScoreTrackerComponent();
+
+	/** Player Pawn that owns this cart */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cart|Score")
+	TWeakObjectPtr<AActor> OwnerPlayer;
+
+	/** Display name for this cart's owner (e.g. "Player 1" / "Player 2") */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cart|Score")
+	FString OwnerDisplayName = TEXT("Player");
+
+	/** Extra padding (cm) around the cart's bounding box when checking items inside */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cart|Score", meta = (ClampMin = "0.0"))
+	float BoxPadding = 12.0f;
+
+	/** Current total price of all AProductItem actors inside this cart */
+	UPROPERTY(BlueprintReadOnly, Category = "Cart|Score")
+	float CurrentTotalPrice = 0.0f;
+
+	/** Current number of AProductItem actors inside this cart */
+	UPROPERTY(BlueprintReadOnly, Category = "Cart|Score")
+	int32 CurrentItemCount = 0;
+
+	/** Fires whenever the cart's total price or item count changes */
+	UPROPERTY(BlueprintAssignable, Category = "Cart|Events")
+	FOnCartScoreUpdated OnCartScoreUpdated;
+
+	UFUNCTION(BlueprintCallable, Category = "Cart|Score")
+	void SetCartOwner(AActor* NewOwner, const FString& DisplayName);
+
+	UFUNCTION(BlueprintCallable, Category = "Cart|Score")
+	void RefreshCartScore();
+
+protected:
+	virtual void BeginPlay() override;
+
+private:
+	FTimerHandle ScanTimerHandle;
+
+	UPROPERTY()
+	TArray<TWeakObjectPtr<class AProductItem>> AttachedCartItems;
+};

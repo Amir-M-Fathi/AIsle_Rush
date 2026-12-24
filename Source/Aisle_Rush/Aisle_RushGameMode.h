@@ -7,11 +7,12 @@
 #include "Aisle_RushGameMode.generated.h"
 
 class AAisle_RushGameState;
-class AAisle_RushPlayerState;
 
 /**
- * 1v1 Listen-Server GameMode for Aisle Rush.
- * Enforces a 2-player maximum, manages countdown/match timer, and picks the winner by highest TotalPrice.
+ * Local 2-player split-screen GameMode for Aisle Rush.
+ * Player 1 uses Keyboard + Mouse; Player 2 uses Gamepad (Xbox, PlayStation, or generic XInput).
+ * Uses the user's BP_ShoppingCart Blueprint directly and attaches UCartScoreTrackerComponent
+ * so dropped products automatically update each player's TotalPrice.
  */
 UCLASS(abstract)
 class AISLE_RUSH_API AAisle_RushGameMode : public AGameModeBase
@@ -21,51 +22,68 @@ class AISLE_RUSH_API AAisle_RushGameMode : public AGameModeBase
 public:
 	AAisle_RushGameMode();
 
-	/** Maximum number of players allowed (1v1 = 2) */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Match|1v1")
-	int32 MaxPlayers = 2;
+	/** Automatically create Local Player 2 for split-screen on BeginPlay */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|Splitscreen")
+	bool bEnableTwoPlayerSplitscreen = true;
+
+	/** Minimum horizontal separation (cm) between Player 1 and Player 2 spawns/carts */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|Splitscreen", meta = (ClampMin = "150.0"))
+	float PlayerSeparationDistance = 320.0f;
+
+	/** Automatically spawn a personal BP_ShoppingCart for each player */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|Cart")
+	bool bAutoSpawnPlayerCarts = true;
+
+	/** Blueprint class to spawn for each player's shopping cart (defaults to /Game/MyStuff/Blueprints/BP_ShoppingCart) */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|Cart")
+	TSubclassOf<AActor> CartBlueprintClass;
+
+	/** Actor tag used to find random spawn points in the level (falls back to PlayerStart actors) */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|Spawns")
+	FName SpawnPointTag = FName("SpawnPoint");
+
+	/** If false, the timer does NOT start automatically on BeginPlay (call StartMatch when ready) */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|Timer")
+	bool bAutoStartMatch = false;
 
 	/** Match duration in seconds */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|1v1", meta = (ClampMin = "10.0"))
-	float MatchDurationSeconds = 120.0f;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|Timer", meta = (ClampMin = "10.0"))
+	float MatchDurationSeconds = 90.0f;
 
 	/** Pre-match countdown duration in seconds */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|1v1", meta = (ClampMin = "0.0"))
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|Timer", meta = (ClampMin = "0.0"))
 	float CountdownDurationSeconds = 3.0f;
 
-	/** Automatically begin countdown as soon as both players (2/2) are connected */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|1v1")
-	bool bAutoStartWhenFull = true;
-
-	/** Respawn shelf items when restarting a match */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|1v1")
+	/** Respawn shelf products when restarting the match */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|Timer")
 	bool bRespawnShelvesOnRestart = true;
 
-	/** Starts the match countdown immediately (works even with 1 player for editor testing) */
-	UFUNCTION(BlueprintCallable, Category = "Match|1v1")
-	void ForceStartMatch();
+	/** Starts the match countdown/timer manually */
+	UFUNCTION(BlueprintCallable, Category = "Match")
+	void StartMatch();
 
-	/** Resets scores, respawns shelves, and restarts the match flow */
-	UFUNCTION(BlueprintCallable, Category = "Match|1v1")
+	/** Resets scores, respawns shelves, and restarts the match */
+	UFUNCTION(BlueprintCallable, Category = "Match")
 	void RestartMatch();
 
 	/** Ends the match immediately and decides the winner by highest TotalPrice */
-	UFUNCTION(BlueprintCallable, Category = "Match|1v1")
+	UFUNCTION(BlueprintCallable, Category = "Match")
 	void FinishMatch();
 
-	/** Awards cart price/cost to a specific player (called by shopping cart / checkout Blueprints) */
+	/** Adds collected price/cost to a specific player (0 = P1, 1 = P2) */
 	UFUNCTION(BlueprintCallable, Category = "Match|Score")
-	void AddPlayerPrice(AController* PlayerController, float Amount, int32 ItemCount = 1);
+	void AddPlayerPriceByIndex(int32 PlayerIndex, float Amount, int32 ItemCount = 1);
 
-	/** Convenience overload taking a Pawn directly */
+	/** Adds collected price/cost to any competitor actor */
 	UFUNCTION(BlueprintCallable, Category = "Match|Score")
-	void AddPlayerPriceByPawn(APawn* PlayerPawn, float Amount, int32 ItemCount = 1);
+	void AddCompetitorPrice(AActor* CompetitorActor, float Amount, int32 ItemCount = 1);
+
+	/** Registers a player in the match leaderboard */
+	UFUNCTION(BlueprintCallable, Category = "Match|Score")
+	void RegisterCompetitor(AActor* CompetitorActor, const FString& DisplayName, bool bIsPlayer);
 
 protected:
 	virtual void BeginPlay() override;
-	virtual void PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
-	virtual void PostLogin(APlayerController* NewPlayer) override;
-	virtual void Logout(AController* Exiting) override;
 	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 
 private:
@@ -73,8 +91,20 @@ private:
 	float InternalCountdownRemaining = 0.0f;
 	float InternalMatchRemaining = 0.0f;
 
+	TArray<FTransform> ShuffledSpawns;
+	int32 NextSpawnIndex = 0;
+
+	UPROPERTY()
+	TArray<TObjectPtr<AActor>> SpawnedCarts;
+
+	void BuildShuffledSpawnList();
+	void EnsureSecondLocalPlayer();
+	void SeparatePlayersIfTooClose();
+	void EnsurePlayerCart(APlayerController* PC, int32 PlayerIndex, const FString& Label);
+	void SnapActorToFloor(AActor* Actor, AActor* IgnoreActor);
+	void RegisterAllLocalPlayers();
 	void UpdateMatchTick();
-	void AssignPlayerSlot(APlayerController* NewPlayer);
+	void StartCountdownOrMatch();
 	void EvaluateWinner(AAisle_RushGameState* AisleGS);
 	void RespawnAllShelfSpawners();
 };

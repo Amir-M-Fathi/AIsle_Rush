@@ -8,30 +8,18 @@
 #include "EngineUtils.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Pawn.h"
-#include "Net/UnrealNetwork.h"
 #include "PhysicsEngine/PhysicsHandleComponent.h"
 
 UGrabComponent::UGrabComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
-	SetIsReplicatedByDefault(true);
-}
-
-void UGrabComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
-{
-	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-
-	DOREPLIFETIME(UGrabComponent, ReplicatedGrabbedComponent);
 }
 
 void UGrabComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-	if (OwnerHasAuthority())
-	{
-		GetOrCreatePhysicsHandle();
-	}
+	GetOrCreatePhysicsHandle();
 
 	if (AActor* Owner = GetOwner())
 	{
@@ -51,47 +39,30 @@ void UGrabComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorC
 		}
 	}
 
-	if (OwnerHasAuthority())
+	if (PhysicsHandle && PhysicsHandle->GetGrabbedComponent())
 	{
-		if (PhysicsHandle && PhysicsHandle->GetGrabbedComponent())
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		if (GetViewPoint(ViewLocation, ViewRotation))
 		{
-			FVector ViewLocation;
-			FRotator ViewRotation;
-			if (GetServerViewPoint(ViewLocation, ViewRotation))
-			{
-				const FVector LocalHoldOffset = bUseTransformAsHoldPoint ? GetRelativeLocation() : FVector(HoldDistance, 0.0f, 0.0f);
-				const FRotator LocalHoldRot = bUseTransformAsHoldPoint ? GetRelativeRotation() : FRotator::ZeroRotator;
-				const FVector TargetLocation = ViewLocation + ViewRotation.RotateVector(LocalHoldOffset + HoldOffset);
-				const FRotator TargetRotation = (ViewRotation.Quaternion() * LocalHoldRot.Quaternion()).Rotator();
-				PhysicsHandle->SetTargetLocationAndRotation(TargetLocation, TargetRotation);
-			}
-		}
-	}
-	else
-	{
-		// Locally controlled client streams its camera transform while holding an object so the server hold point matches closely
-		const APawn* OwnerPawn = Cast<APawn>(GetOwner());
-		if (OwnerPawn && OwnerPawn->IsLocallyControlled() && ReplicatedGrabbedComponent)
-		{
-			AimSendAccumulator += DeltaTime;
-			if (AimSendAccumulator >= 0.033f) // ~30 Hz
-			{
-				AimSendAccumulator = 0.0f;
-				FVector ViewLocation;
-				FRotator ViewRotation;
-				if (GetLocalViewPoint(ViewLocation, ViewRotation))
-				{
-					Server_UpdateAim(ViewLocation, ViewRotation);
-				}
-			}
-		}
-	}
-}
+			const FVector LocalHoldOffset = bUseTransformAsHoldPoint ? GetRelativeLocation() : FVector(HoldDistance, 0.0f, 0.0f);
+			const FRotator LocalHoldRot = bUseTransformAsHoldPoint ? GetRelativeRotation() : FRotator::ZeroRotator;
 
-bool UGrabComponent::OwnerHasAuthority() const
-{
-	const AActor* Owner = GetOwner();
-	return Owner && Owner->HasAuthority();
+			// Subtle pullback & power vibration while charging a throw
+			FVector ChargeOffset = FVector::ZeroVector;
+			if (CurrentChargeRatio > 0.01f)
+			{
+				ChargeOffset.X -= CurrentChargeRatio * 22.0f;
+				const float ShakeAmp = CurrentChargeRatio * CurrentChargeRatio * 3.0f;
+				ChargeOffset.Y += FMath::FRandRange(-ShakeAmp, ShakeAmp);
+				ChargeOffset.Z += FMath::FRandRange(-ShakeAmp, ShakeAmp);
+			}
+
+			const FVector TargetLocation = ViewLocation + ViewRotation.RotateVector(LocalHoldOffset + HoldOffset + ChargeOffset);
+			const FRotator TargetRotation = (ViewRotation.Quaternion() * LocalHoldRot.Quaternion()).Rotator();
+			PhysicsHandle->SetTargetLocationAndRotation(TargetLocation, TargetRotation);
+		}
+	}
 }
 
 UPhysicsHandleComponent* UGrabComponent::GetOrCreatePhysicsHandle()
@@ -120,7 +91,7 @@ UPhysicsHandleComponent* UGrabComponent::GetOrCreatePhysicsHandle()
 	return PhysicsHandle;
 }
 
-bool UGrabComponent::GetLocalViewPoint(FVector& OutLocation, FRotator& OutRotation) const
+bool UGrabComponent::GetViewPoint(FVector& OutLocation, FRotator& OutRotation) const
 {
 	if (CachedCamera)
 	{
@@ -136,63 +107,6 @@ bool UGrabComponent::GetLocalViewPoint(FVector& OutLocation, FRotator& OutRotati
 	}
 
 	return false;
-}
-
-bool UGrabComponent::GetServerViewPoint(FVector& OutLocation, FRotator& OutRotation) const
-{
-	if (const APawn* OwnerPawn = Cast<APawn>(GetOwner()))
-	{
-		if (OwnerPawn->IsLocallyControlled())
-		{
-			return GetLocalViewPoint(OutLocation, OutRotation);
-		}
-	}
-
-	if (bHasServerView)
-	{
-		OutLocation = CachedServerViewLocation;
-		OutRotation = CachedServerViewRotation;
-		return true;
-	}
-
-	return GetLocalViewPoint(OutLocation, OutRotation);
-}
-
-bool UGrabComponent::TryGrab()
-{
-	FVector Start;
-	FRotator ViewRotation;
-	if (!GetLocalViewPoint(Start, ViewRotation))
-	{
-		return false;
-	}
-
-	if (OwnerHasAuthority())
-	{
-		return TryGrabInternal(Start, ViewRotation);
-	}
-
-	Server_RequestGrab(Start, ViewRotation);
-	return true;
-}
-
-void UGrabComponent::Server_RequestGrab_Implementation(FVector ViewLocation, FRotator ViewRotation)
-{
-	// Basic sanity clamp so a client cannot grab from across the map
-	if (const AActor* Owner = GetOwner())
-	{
-		const float DistFromOwner = FVector::Dist(ViewLocation, Owner->GetActorLocation());
-		if (DistFromOwner > 250.0f)
-		{
-			Owner->GetActorEyesViewPoint(ViewLocation, ViewRotation);
-		}
-	}
-
-	CachedServerViewLocation = ViewLocation;
-	CachedServerViewRotation = ViewRotation;
-	bHasServerView = true;
-
-	TryGrabInternal(ViewLocation, ViewRotation);
 }
 
 bool UGrabComponent::IsGrabbableComponent(const UPrimitiveComponent* Comp, const AActor* Actor) const
@@ -330,7 +244,7 @@ void UGrabComponent::UpdateLookAtTarget()
 
 	FVector Start;
 	FRotator ViewRotation;
-	if (!GetLocalViewPoint(Start, ViewRotation))
+	if (!GetViewPoint(Start, ViewRotation))
 	{
 		CurrentLookAtActor = nullptr;
 		CurrentLookAtName = FText::GetEmpty();
@@ -354,10 +268,17 @@ void UGrabComponent::UpdateLookAtTarget()
 	}
 }
 
-bool UGrabComponent::TryGrabInternal(const FVector& Start, const FRotator& ViewRotation)
+bool UGrabComponent::TryGrab()
 {
 	UPhysicsHandleComponent* Handle = GetOrCreatePhysicsHandle();
 	if (!Handle || Handle->GetGrabbedComponent())
+	{
+		return false;
+	}
+
+	FVector Start;
+	FRotator ViewRotation;
+	if (!GetViewPoint(Start, ViewRotation))
 	{
 		return false;
 	}
@@ -393,8 +314,6 @@ bool UGrabComponent::TryGrabInternal(const FVector& Start, const FRotator& ViewR
 
 	if (Handle->GetGrabbedComponent())
 	{
-		ReplicatedGrabbedComponent = HitComponent;
-		LastNotifiedGrabbedComponent = HitComponent;
 		OnObjectGrabbed.Broadcast(HitComponent);
 		return true;
 	}
@@ -404,7 +323,7 @@ bool UGrabComponent::TryGrabInternal(const FVector& Start, const FRotator& ViewR
 
 bool UGrabComponent::GrabComponentDirectly(UPrimitiveComponent* TargetComponent)
 {
-	if (!TargetComponent || !OwnerHasAuthority())
+	if (!TargetComponent)
 	{
 		return false;
 	}
@@ -417,7 +336,7 @@ bool UGrabComponent::GrabComponentDirectly(UPrimitiveComponent* TargetComponent)
 
 	if (Handle->GetGrabbedComponent())
 	{
-		ReleaseInternal();
+		Release();
 	}
 
 	if (!TargetComponent->IsSimulatingPhysics())
@@ -441,8 +360,6 @@ bool UGrabComponent::GrabComponentDirectly(UPrimitiveComponent* TargetComponent)
 
 	if (Handle->GetGrabbedComponent())
 	{
-		ReplicatedGrabbedComponent = TargetComponent;
-		LastNotifiedGrabbedComponent = TargetComponent;
 		OnObjectGrabbed.Broadcast(TargetComponent);
 		return true;
 	}
@@ -452,30 +369,10 @@ bool UGrabComponent::GrabComponentDirectly(UPrimitiveComponent* TargetComponent)
 
 void UGrabComponent::Release()
 {
-	if (OwnerHasAuthority())
-	{
-		ReleaseInternal();
-	}
-	else
-	{
-		Server_RequestRelease();
-	}
-}
-
-void UGrabComponent::Server_RequestRelease_Implementation()
-{
-	ReleaseInternal();
-}
-
-void UGrabComponent::ReleaseInternal()
-{
 	if (PhysicsHandle && PhysicsHandle->GetGrabbedComponent())
 	{
 		UPrimitiveComponent* ReleasedComponent = PhysicsHandle->GetGrabbedComponent();
 		PhysicsHandle->ReleaseComponent();
-		ReplicatedGrabbedComponent = nullptr;
-		LastNotifiedGrabbedComponent = nullptr;
-		bHasServerView = false;
 		OnObjectReleased.Broadcast(ReleasedComponent);
 	}
 }
@@ -512,93 +409,40 @@ void UGrabComponent::HandleGrabReleased()
 	}
 }
 
-void UGrabComponent::ThrowObject(float ImpulseStrength)
+void UGrabComponent::ThrowObject(float ImpulseStrength, float ChargeRatio)
 {
-	FVector ViewLocation;
-	FRotator ViewRotation;
-	if (!GetLocalViewPoint(ViewLocation, ViewRotation))
-	{
-		return;
-	}
-
-	if (OwnerHasAuthority())
-	{
-		ThrowInternal(ViewLocation, ViewRotation, ImpulseStrength);
-	}
-	else
-	{
-		Server_RequestThrow(ViewLocation, ViewRotation, ImpulseStrength);
-	}
-}
-
-void UGrabComponent::Server_RequestThrow_Implementation(FVector ViewLocation, FRotator ViewRotation, float ImpulseStrength)
-{
-	ThrowInternal(ViewLocation, ViewRotation, ImpulseStrength);
-}
-
-void UGrabComponent::ThrowInternal(const FVector& ViewLocation, const FRotator& ViewRotation, float ImpulseStrength)
-{
+	CurrentChargeRatio = 0.0f;
 	if (!PhysicsHandle || !PhysicsHandle->GetGrabbedComponent())
 	{
 		return;
 	}
 
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	if (!GetViewPoint(ViewLocation, ViewRotation))
+	{
+		return;
+	}
+
 	UPrimitiveComponent* HeldComponent = PhysicsHandle->GetGrabbedComponent();
-	ReleaseInternal();
+	Release();
 
 	if (HeldComponent && HeldComponent->IsSimulatingPhysics())
 	{
 		if (AProductItem* ProductItem = Cast<AProductItem>(HeldComponent->GetOwner()))
 		{
-			ProductItem->MarkAsThrown(GetOwner());
+			ProductItem->MarkAsThrown(GetOwner(), 4.0f, ChargeRatio);
 		}
 		HeldComponent->AddImpulse(ViewRotation.Vector() * ImpulseStrength, NAME_None, true);
 	}
 }
 
-void UGrabComponent::Server_UpdateAim_Implementation(FVector ViewLocation, FRotator ViewRotation)
-{
-	if (const AActor* Owner = GetOwner())
-	{
-		const float DistFromOwner = FVector::Dist(ViewLocation, Owner->GetActorLocation());
-		if (DistFromOwner <= 250.0f)
-		{
-			CachedServerViewLocation = ViewLocation;
-			CachedServerViewRotation = ViewRotation;
-			bHasServerView = true;
-		}
-	}
-}
-
-void UGrabComponent::OnRep_ReplicatedGrabbedComponent()
-{
-	if (LastNotifiedGrabbedComponent && LastNotifiedGrabbedComponent != ReplicatedGrabbedComponent)
-	{
-		OnObjectReleased.Broadcast(LastNotifiedGrabbedComponent);
-	}
-
-	if (ReplicatedGrabbedComponent && ReplicatedGrabbedComponent != LastNotifiedGrabbedComponent)
-	{
-		OnObjectGrabbed.Broadcast(ReplicatedGrabbedComponent);
-	}
-
-	LastNotifiedGrabbedComponent = ReplicatedGrabbedComponent;
-}
-
 bool UGrabComponent::IsHoldingObject() const
 {
-	if (OwnerHasAuthority())
-	{
-		return PhysicsHandle && PhysicsHandle->GetGrabbedComponent() != nullptr;
-	}
-	return ReplicatedGrabbedComponent != nullptr;
+	return PhysicsHandle && PhysicsHandle->GetGrabbedComponent() != nullptr;
 }
 
 UPrimitiveComponent* UGrabComponent::GetGrabbedComponent() const
 {
-	if (OwnerHasAuthority())
-	{
-		return PhysicsHandle ? PhysicsHandle->GetGrabbedComponent() : nullptr;
-	}
-	return ReplicatedGrabbedComponent;
+	return PhysicsHandle ? PhysicsHandle->GetGrabbedComponent() : nullptr;
 }

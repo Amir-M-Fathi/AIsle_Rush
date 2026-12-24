@@ -63,11 +63,6 @@ bool AShelfSpawner::DoesActorMatchShelfFilter(const AActor* Actor) const
 
 void AShelfSpawner::ClearSpawnedProducts()
 {
-	if (!HasAuthority())
-	{
-		return;
-	}
-
 	for (AActor* Product : SpawnedProducts)
 	{
 		if (IsValid(Product))
@@ -93,11 +88,6 @@ TArray<AActor*> AShelfSpawner::GetSpawnedProducts() const
 
 void AShelfSpawner::RespawnAllProducts()
 {
-	if (!HasAuthority())
-	{
-		return;
-	}
-
 	ClearSpawnedProducts();
 
 	UWorld* World = GetWorld();
@@ -221,13 +211,7 @@ void AShelfSpawner::RespawnAllProducts()
 							}
 
 							// Tag non-AProductItem actors (e.g. BP_GrabbableObject) so Consume / Effects work on them too
-							if (ChosenData->EffectType == EProductEffectType::SpeedBoost)
-							{
-								NewActor->Tags.AddUnique(FName("Effect_SpeedBoost"));
-								NewActor->Tags.AddUnique(FName(*FString::Printf(TEXT("EffectDur_%.2f"), ChosenData->EffectDuration)));
-								NewActor->Tags.AddUnique(FName(*FString::Printf(TEXT("EffectStr_%.2f"), ChosenData->EffectStrength)));
-							}
-							else if (ChosenData->EffectType == EProductEffectType::Shield)
+							if (ChosenData->EffectType == EProductEffectType::Shield)
 							{
 								NewActor->Tags.AddUnique(FName("Effect_Shield"));
 								NewActor->Tags.AddUnique(FName(*FString::Printf(TEXT("EffectDur_%.2f"), ChosenData->EffectDuration)));

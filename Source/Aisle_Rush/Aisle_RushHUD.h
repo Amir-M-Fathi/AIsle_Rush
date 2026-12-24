@@ -7,8 +7,8 @@
 #include "Aisle_RushHUD.generated.h"
 
 /**
- * Draws a clean center crosshair dot and the display name of the grabbable product
- * currently under the player's aim. Zero manual Blueprint graph wiring required.
+ * Draws the center crosshair, hovered product name + price, active status effect timers,
+ * 2-slot hotbar, offline match timer, live NPC leaderboard, and end-of-match winner card.
  */
 UCLASS()
 class AISLE_RUSH_API AAisle_RushHUD : public AHUD
@@ -20,6 +20,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crosshair")
 	bool bShowCrosshair = true;
+
+	/** Set false when using a custom Blueprint UMG widget inheriting from AisleRushMatchHUDWidget */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match HUD")
+	bool bShowLeaderboard = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crosshair", meta = (ClampMin = "1.0"))
 	float DotSize = 2.5f;
@@ -40,4 +44,7 @@ public:
 	float NameScale = 1.25f;
 
 	virtual void DrawHUD() override;
+
+private:
+	void DrawMatchLeaderboard(UFont* Font, float CenterX);
 };

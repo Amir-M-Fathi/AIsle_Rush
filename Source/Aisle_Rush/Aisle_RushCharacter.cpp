@@ -10,16 +10,15 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
 #include "InputCoreTypes.h"
-#include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 #include "GrabComponent.h"
 #include "ProductItem.h"
+#include "EngineUtils.h"
 #include "Aisle_Rush.h"
 
 AAisle_RushCharacter::AAisle_RushCharacter()
 {
-	bReplicates = true;
-	SetReplicateMovement(true);
+	PrimaryActorTick.bCanEverTick = true;
 
 	// Set size for collision capsule
 	GetCapsuleComponent()->InitCapsuleSize(55.f, 96.0f);
@@ -81,10 +80,12 @@ void AAisle_RushCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInpu
 			EnhancedInputComponent->BindAction(GrabAction, ETriggerEvent::Completed, this, &AAisle_RushCharacter::DoGrabEnd);
 		}
 
-		// Throwing
+		// Throwing (hold right-click to charge power, release to throw; Shield consumes immediately)
 		if (ThrowAction)
 		{
 			EnhancedInputComponent->BindAction(ThrowAction, ETriggerEvent::Started, this, &AAisle_RushCharacter::DoThrow);
+			EnhancedInputComponent->BindAction(ThrowAction, ETriggerEvent::Completed, this, &AAisle_RushCharacter::DoThrowRelease);
+			EnhancedInputComponent->BindAction(ThrowAction, ETriggerEvent::Canceled, this, &AAisle_RushCharacter::DoThrowRelease);
 		}
 	}
 	else
@@ -95,15 +96,28 @@ void AAisle_RushCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInpu
 	// 2-slot hotbar keys (1 and 2) work immediately with no extra Input Action asset needed
 	PlayerInputComponent->BindKey(EKeys::One, IE_Pressed, this, &AAisle_RushCharacter::UseInventorySlot0);
 	PlayerInputComponent->BindKey(EKeys::Two, IE_Pressed, this, &AAisle_RushCharacter::UseInventorySlot1);
-}
 
-void AAisle_RushCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
-{
-	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	// Universal Gamepad bindings (works for Xbox, PlayStation, and generic XInput controllers)
+	PlayerInputComponent->BindKey(EKeys::Gamepad_FaceButton_Bottom, IE_Pressed, this, &AAisle_RushCharacter::DoJumpStart);
+	PlayerInputComponent->BindKey(EKeys::Gamepad_FaceButton_Bottom, IE_Released, this, &AAisle_RushCharacter::DoJumpEnd);
 
-	DOREPLIFETIME(AAisle_RushCharacter, InventorySlot0);
-	DOREPLIFETIME(AAisle_RushCharacter, InventorySlot1);
-	DOREPLIFETIME(AAisle_RushCharacter, ActiveInventorySlot);
+	PlayerInputComponent->BindKey(EKeys::Gamepad_RightTrigger, IE_Pressed, this, &AAisle_RushCharacter::DoGrabStart);
+	PlayerInputComponent->BindKey(EKeys::Gamepad_RightTrigger, IE_Released, this, &AAisle_RushCharacter::DoGrabEnd);
+	PlayerInputComponent->BindKey(EKeys::Gamepad_RightShoulder, IE_Pressed, this, &AAisle_RushCharacter::DoGrabStart);
+	PlayerInputComponent->BindKey(EKeys::Gamepad_RightShoulder, IE_Released, this, &AAisle_RushCharacter::DoGrabEnd);
+
+	PlayerInputComponent->BindKey(EKeys::Gamepad_LeftTrigger, IE_Pressed, this, &AAisle_RushCharacter::DoThrow);
+	PlayerInputComponent->BindKey(EKeys::Gamepad_LeftTrigger, IE_Released, this, &AAisle_RushCharacter::DoThrowRelease);
+	PlayerInputComponent->BindKey(EKeys::Gamepad_LeftShoulder, IE_Pressed, this, &AAisle_RushCharacter::DoThrow);
+	PlayerInputComponent->BindKey(EKeys::Gamepad_LeftShoulder, IE_Released, this, &AAisle_RushCharacter::DoThrowRelease);
+
+	PlayerInputComponent->BindKey(EKeys::Gamepad_FaceButton_Left, IE_Pressed, this, &AAisle_RushCharacter::UseInventorySlot0);
+	PlayerInputComponent->BindKey(EKeys::Gamepad_DPad_Left, IE_Pressed, this, &AAisle_RushCharacter::UseInventorySlot0);
+	PlayerInputComponent->BindKey(EKeys::Gamepad_FaceButton_Right, IE_Pressed, this, &AAisle_RushCharacter::UseInventorySlot1);
+	PlayerInputComponent->BindKey(EKeys::Gamepad_DPad_Right, IE_Pressed, this, &AAisle_RushCharacter::UseInventorySlot1);
+
+	// Gamepad Y / Triangle: grab and push/release the nearest BP_ShoppingCart (equivalent to keyboard E)
+	PlayerInputComponent->BindKey(EKeys::Gamepad_FaceButton_Top, IE_Pressed, this, &AAisle_RushCharacter::DoCartInteract);
 }
 
 
@@ -175,6 +189,135 @@ void AAisle_RushCharacter::DoGrabEnd()
 	}
 }
 
+void AAisle_RushCharacter::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	if (bIsChargingThrow)
+	{
+		if (bIsStunned || !GrabComponent || !GrabComponent->IsHoldingObject())
+		{
+			ResetThrowCharge();
+			return;
+		}
+
+		ThrowChargeTime = FMath::Min(ThrowChargeTime + DeltaTime, FMath::Max(0.1f, MaxChargeTime));
+		const float ChargeRatio = GetThrowChargeRatio();
+		GrabComponent->SetThrowChargeRatio(ChargeRatio);
+
+		// Subtle camera shake that ramps up as throw charge increases
+		if (ChargeRatio > 0.15f && GetController())
+		{
+			const float ShakeStrength = FMath::Pow(ChargeRatio, 2.0f) * 0.12f;
+			AddControllerYawInput(FMath::FRandRange(-ShakeStrength, ShakeStrength));
+			AddControllerPitchInput(FMath::FRandRange(-ShakeStrength, ShakeStrength));
+		}
+	}
+
+	// Keep the grabbed BP_ShoppingCart smoothly positioned in front of the player with handles facing them
+	// Use ETeleportType::None so loose items inside collide cleanly instead of tunneling through the floor
+	if (AActor* Cart = HeldCart.Get())
+	{
+		const FVector ForwardFlat = GetActorForwardVector().GetSafeNormal2D();
+		const FVector TargetLoc = GetActorLocation() + ForwardFlat * HeldCartForwardDistance + FVector(0.0f, 0.0f, HeldCartZOffset + CartHeldZAdjust);
+		const FRotator TargetRot(0.0f, GetActorRotation().Yaw + CartHeldYawOffset, 0.0f);
+		Cart->SetActorLocationAndRotation(TargetLoc, TargetRot, false, nullptr, ETeleportType::None);
+	}
+}
+
+void AAisle_RushCharacter::DoCartInteract()
+{
+	if (bIsStunned)
+	{
+		return;
+	}
+
+	// Release currently pushed cart
+	if (AActor* ExistingCart = HeldCart.Get())
+	{
+		if (UCapsuleComponent* Cap = GetCapsuleComponent())
+		{
+			Cap->IgnoreActorWhenMoving(ExistingCart, false);
+		}
+		if (UPrimitiveComponent* CartRoot = Cast<UPrimitiveComponent>(ExistingCart->GetRootComponent()))
+		{
+			CartRoot->IgnoreActorWhenMoving(this, false);
+			CartRoot->SetSimulatePhysics(true);
+			CartRoot->WakeAllRigidBodies();
+		}
+		HeldCart = nullptr;
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// Find nearest BP_ShoppingCart (tagged "ShoppingCart") within 230 cm
+	const FVector MyLoc = GetActorLocation();
+	AActor* NearestCart = nullptr;
+	float BestDistSq = 230.0f * 230.0f;
+
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		AActor* Candidate = *It;
+		if (!IsValid(Candidate) || Candidate == this)
+		{
+			continue;
+		}
+		const bool bIsCart = Candidate->ActorHasTag(FName("ShoppingCart")) || Candidate->GetName().Contains(TEXT("ShoppingCart"));
+		if (!bIsCart)
+		{
+			continue;
+		}
+		const float DistSq = FVector::DistSquared2D(MyLoc, Candidate->GetActorLocation());
+		if (DistSq < BestDistSq)
+		{
+			BestDistSq = DistSq;
+			NearestCart = Candidate;
+		}
+	}
+
+	if (NearestCart)
+	{
+		HeldCart = NearestCart;
+		HeldCartForwardDistance = FMath::Clamp(FVector::Dist2D(MyLoc, NearestCart->GetActorLocation()), 115.0f, 155.0f);
+		HeldCartZOffset = NearestCart->GetActorLocation().Z - MyLoc.Z;
+
+		// Ignore collision between this player and their held cart so it never pushes them backward
+		if (UCapsuleComponent* Cap = GetCapsuleComponent())
+		{
+			Cap->IgnoreActorWhenMoving(NearestCart, true);
+		}
+		if (UPrimitiveComponent* CartRoot = Cast<UPrimitiveComponent>(NearestCart->GetRootComponent()))
+		{
+			CartRoot->IgnoreActorWhenMoving(this, true);
+			CartRoot->SetSimulatePhysics(false);
+		}
+	}
+}
+
+void AAisle_RushCharacter::ResetThrowCharge()
+{
+	bIsChargingThrow = false;
+	ThrowChargeTime = 0.0f;
+	if (GrabComponent)
+	{
+		GrabComponent->SetThrowChargeRatio(0.0f);
+	}
+}
+
+float AAisle_RushCharacter::GetThrowChargeRatio() const
+{
+	if (!bIsChargingThrow || MaxChargeTime <= 0.0f)
+	{
+		return 0.0f;
+	}
+	return FMath::Clamp(ThrowChargeTime / MaxChargeTime, 0.0f, 1.0f);
+}
+
 void AAisle_RushCharacter::DoThrow()
 {
 	if (bIsStunned || !GrabComponent || !GrabComponent->IsHoldingObject())
@@ -182,44 +325,52 @@ void AAisle_RushCharacter::DoThrow()
 		return;
 	}
 
-	// Smart Right-Click: consume SpeedBoost / Shield items directly; throw everything else
+	// Smart Right-Click: consume Shield items immediately; charge everything else
 	if (UPrimitiveComponent* HeldComp = GrabComponent->GetGrabbedComponent())
 	{
 		if (AActor* HeldActor = HeldComp->GetOwner())
 		{
-			bool bIsConsumable = false;
+			bool bIsShieldConsumable = false;
 
 			if (const AProductItem* ProductItem = Cast<AProductItem>(HeldActor))
 			{
-				const EProductEffectType Type = ProductItem->ProductData.EffectType;
-				bIsConsumable = (Type == EProductEffectType::SpeedBoost || Type == EProductEffectType::Shield);
+				bIsShieldConsumable = (ProductItem->ProductData.EffectType == EProductEffectType::Shield);
 			}
 			else
 			{
-				bIsConsumable = HeldActor->ActorHasTag(FName("Effect_SpeedBoost")) || HeldActor->ActorHasTag(FName("Effect_Shield"));
+				bIsShieldConsumable = HeldActor->ActorHasTag(FName("Effect_Shield"));
 			}
 
-			if (bIsConsumable)
+			if (bIsShieldConsumable)
 			{
-				if (HasAuthority())
-				{
-					ConsumeHeldProductInternal();
-				}
-				else
-				{
-					Server_ConsumeHeldProduct();
-				}
+				ConsumeHeldProductInternal();
 				return;
 			}
 		}
 	}
 
-	GrabComponent->ThrowObject(ThrowStrength);
+	bIsChargingThrow = true;
+	ThrowChargeTime = 0.0f;
+	GrabComponent->SetThrowChargeRatio(0.0f);
 }
 
-void AAisle_RushCharacter::Server_ConsumeHeldProduct_Implementation()
+void AAisle_RushCharacter::DoThrowRelease()
 {
-	ConsumeHeldProductInternal();
+	if (!bIsChargingThrow)
+	{
+		return;
+	}
+
+	const float ChargeRatio = GetThrowChargeRatio();
+	ResetThrowCharge();
+
+	if (bIsStunned || !GrabComponent || !GrabComponent->IsHoldingObject())
+	{
+		return;
+	}
+
+	const float Impulse = FMath::Lerp(MinThrowStrength, MaxThrowStrength, ChargeRatio);
+	GrabComponent->ThrowObject(Impulse, ChargeRatio);
 }
 
 bool AAisle_RushCharacter::ConsumeHeldProductInternal()
@@ -238,17 +389,9 @@ bool AAisle_RushCharacter::ConsumeHeldProductInternal()
 
 	if (AProductItem* ProductItem = Cast<AProductItem>(HeldActor))
 	{
-		const EProductEffectType Type = ProductItem->ProductData.EffectType;
-		const float Duration = FMath::Max(0.1f, ProductItem->ProductData.EffectDuration);
-		const float Strength = ProductItem->ProductData.EffectStrength;
-
-		if (Type == EProductEffectType::SpeedBoost)
+		if (ProductItem->ProductData.EffectType == EProductEffectType::Shield)
 		{
-			ApplySpeedBoost(Strength > 0.0f ? Strength : 2.0f, Duration);
-		}
-		else if (Type == EProductEffectType::Shield)
-		{
-			ApplyShield(Duration);
+			ApplyShield(FMath::Max(0.1f, ProductItem->ProductData.EffectDuration));
 		}
 		else
 		{
@@ -258,7 +401,6 @@ bool AAisle_RushCharacter::ConsumeHeldProductInternal()
 	else
 	{
 		float Duration = 5.0f;
-		float Strength = 2.0f;
 		for (const FName& Tag : HeldActor->Tags)
 		{
 			const FString TagStr = Tag.ToString();
@@ -266,17 +408,9 @@ bool AAisle_RushCharacter::ConsumeHeldProductInternal()
 			{
 				Duration = FMath::Max(0.1f, FCString::Atof(*TagStr.Mid(10)));
 			}
-			else if (TagStr.StartsWith(TEXT("EffectStr_")))
-			{
-				Strength = FMath::Max(0.1f, FCString::Atof(*TagStr.Mid(10)));
-			}
 		}
 
-		if (HeldActor->ActorHasTag(FName("Effect_SpeedBoost")))
-		{
-			ApplySpeedBoost(Strength, Duration);
-		}
-		else if (HeldActor->ActorHasTag(FName("Effect_Shield")))
+		if (HeldActor->ActorHasTag(FName("Effect_Shield")))
 		{
 			ApplyShield(Duration);
 		}
@@ -286,6 +420,7 @@ bool AAisle_RushCharacter::ConsumeHeldProductInternal()
 		}
 	}
 
+	ResetThrowCharge();
 	GrabComponent->Release();
 	HeldActor->Destroy();
 	return true;
@@ -333,45 +468,6 @@ void AAisle_RushCharacter::EndStun()
 	}
 
 	OnStunChanged.Broadcast(false);
-}
-
-void AAisle_RushCharacter::ApplySpeedBoost(float Multiplier, float Duration)
-{
-	if (Multiplier <= 0.0f || Duration <= 0.0f)
-	{
-		return;
-	}
-
-	UCharacterMovementComponent* MoveComp = GetCharacterMovement();
-	if (!MoveComp)
-	{
-		return;
-	}
-
-	if (BaseMaxWalkSpeed <= 0.0f)
-	{
-		BaseMaxWalkSpeed = MoveComp->MaxWalkSpeed;
-	}
-
-	ActiveSpeedMultiplier = Multiplier;
-	MoveComp->MaxWalkSpeed = BaseMaxWalkSpeed * Multiplier;
-
-	if (UWorld* World = GetWorld())
-	{
-		World->GetTimerManager().SetTimer(SpeedBoostTimerHandle, this, &AAisle_RushCharacter::EndSpeedBoost, Duration, false);
-	}
-}
-
-void AAisle_RushCharacter::EndSpeedBoost()
-{
-	ActiveSpeedMultiplier = 1.0f;
-	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
-	{
-		if (BaseMaxWalkSpeed > 0.0f)
-		{
-			MoveComp->MaxWalkSpeed = BaseMaxWalkSpeed;
-		}
-	}
 }
 
 void AAisle_RushCharacter::ApplyShield(float Duration)
@@ -425,15 +521,6 @@ float AAisle_RushCharacter::GetRemainingStunTime() const
 	return FMath::Max(0.0f, GetWorld()->GetTimerManager().GetTimerRemaining(StunTimerHandle));
 }
 
-float AAisle_RushCharacter::GetRemainingSpeedBoostTime() const
-{
-	if (!GetWorld())
-	{
-		return 0.0f;
-	}
-	return FMath::Max(0.0f, GetWorld()->GetTimerManager().GetTimerRemaining(SpeedBoostTimerHandle));
-}
-
 float AAisle_RushCharacter::GetRemainingShieldTime() const
 {
 	if (!bHasShield || !GetWorld())
@@ -460,18 +547,6 @@ void AAisle_RushCharacter::UseInventorySlot(int32 SlotIndex)
 		return;
 	}
 
-	if (HasAuthority())
-	{
-		UseInventorySlotInternal(SlotIndex);
-	}
-	else
-	{
-		Server_UseInventorySlot(SlotIndex);
-	}
-}
-
-void AAisle_RushCharacter::Server_UseInventorySlot_Implementation(int32 SlotIndex)
-{
 	UseInventorySlotInternal(SlotIndex);
 }
 

@@ -6,24 +6,43 @@
 #include "GameFramework/GameStateBase.h"
 #include "Aisle_RushGameState.generated.h"
 
-class AAisle_RushPlayerState;
-
 UENUM(BlueprintType)
 enum class EAisleMatchPhase : uint8
 {
-	WaitingForPlayers UMETA(DisplayName = "Waiting For Players"),
-	Countdown         UMETA(DisplayName = "Countdown"),
-	InProgress        UMETA(DisplayName = "In Progress"),
-	Finished          UMETA(DisplayName = "Finished")
+	Countdown  UMETA(DisplayName = "Countdown"),
+	InProgress UMETA(DisplayName = "In Progress"),
+	Finished   UMETA(DisplayName = "Finished")
+};
+
+USTRUCT(BlueprintType)
+struct AISLE_RUSH_API FAisleCompetitorScore
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|Score")
+	FString CompetitorName = TEXT("Competitor");
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|Score")
+	float TotalPrice = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|Score")
+	int32 ItemCount = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|Score")
+	bool bIsPlayer = false;
+
+	UPROPERTY()
+	TWeakObjectPtr<AActor> ActorRef;
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMatchPhaseChanged, EAisleMatchPhase, NewPhase);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMatchTimeUpdated, float, RemainingTime);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnMatchFinished, FString, WinnerName, float, WinnerPrice, bool, bIsDraw);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnLeaderboardUpdated);
 
 /**
- * Replicated game state for 1v1 Aisle Rush matches.
- * Broadcasts match phase, countdown/timer, and final winner based on highest TotalPrice.
+ * Offline GameState for competitive supermarket matches against NPC shoppers.
+ * Tracks every competitor's total collected price and decides the winner by highest TotalPrice.
  */
 UCLASS(Blueprintable)
 class AISLE_RUSH_API AAisle_RushGameState : public AGameStateBase
@@ -33,29 +52,29 @@ class AISLE_RUSH_API AAisle_RushGameState : public AGameStateBase
 public:
 	AAisle_RushGameState();
 
-	UPROPERTY(ReplicatedUsing = OnRep_MatchPhase, BlueprintReadOnly, Category = "Match")
-	EAisleMatchPhase MatchPhase = EAisleMatchPhase::WaitingForPlayers;
+	UPROPERTY(BlueprintReadOnly, Category = "Match")
+	EAisleMatchPhase MatchPhase = EAisleMatchPhase::Countdown;
 
-	UPROPERTY(ReplicatedUsing = OnRep_RemainingTime, BlueprintReadOnly, Category = "Match")
-	float RemainingTime = 120.0f;
+	UPROPERTY(BlueprintReadOnly, Category = "Match")
+	float RemainingTime = 90.0f;
 
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
+	UPROPERTY(BlueprintReadOnly, Category = "Match")
 	float CountdownTime = 3.0f;
 
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
-	int32 RequiredPlayers = 2;
-
-	UPROPERTY(ReplicatedUsing = OnRep_WinnerInfo, BlueprintReadOnly, Category = "Match|Result")
+	UPROPERTY(BlueprintReadOnly, Category = "Match|Result")
 	FString WinnerName;
 
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match|Result")
-	int32 WinnerSlotIndex = -1;
-
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match|Result")
+	UPROPERTY(BlueprintReadOnly, Category = "Match|Result")
 	float WinnerPrice = 0.0f;
 
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match|Result")
+	UPROPERTY(BlueprintReadOnly, Category = "Match|Result")
+	bool bWinnerIsPlayer = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Match|Result")
 	bool bIsDraw = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Match|Score")
+	TArray<FAisleCompetitorScore> Competitors;
 
 	UPROPERTY(BlueprintAssignable, Category = "Match|Events")
 	FOnMatchPhaseChanged OnMatchPhaseChanged;
@@ -66,33 +85,31 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Match|Events")
 	FOnMatchFinished OnMatchFinished;
 
-	/** Returns all connected Aisle_RushPlayerStates sorted by highest TotalPrice first */
-	UFUNCTION(BlueprintPure, Category = "Match")
-	TArray<AAisle_RushPlayerState*> GetLeaderboardSorted() const;
+	UPROPERTY(BlueprintAssignable, Category = "Match|Events")
+	FOnLeaderboardUpdated OnLeaderboardUpdated;
 
-	/** Returns the opponent's PlayerState in a 1v1 match, or nullptr if not present */
-	UFUNCTION(BlueprintPure, Category = "Match")
-	AAisle_RushPlayerState* GetOpponentPlayerState(const APlayerState* SelfPlayerState) const;
+	UFUNCTION(BlueprintCallable, Category = "Match|Score")
+	void RegisterCompetitor(AActor* CompetitorActor, const FString& DisplayName, bool bIsPlayer);
 
-	/** Formats remaining match time as MM:SS */
+	UFUNCTION(BlueprintCallable, Category = "Match|Score")
+	void AddCompetitorPrice(AActor* CompetitorActor, float Amount, int32 ItemCount = 1);
+
+	UFUNCTION(BlueprintCallable, Category = "Match|Score")
+	void SetCompetitorScore(AActor* CompetitorActor, float NewTotalPrice, int32 NewItemCount);
+
+	UFUNCTION(BlueprintPure, Category = "Match|Score")
+	bool GetCompetitorScore(const AActor* CompetitorActor, float& OutTotalPrice, int32& OutItemCount) const;
+
+	UFUNCTION(BlueprintPure, Category = "Match|Score")
+	TArray<FAisleCompetitorScore> GetLeaderboardSorted() const;
+
 	UFUNCTION(BlueprintPure, Category = "Match")
 	FString GetFormattedRemainingTime() const;
 
+	void ResetAllScores();
 	void SetMatchPhase(EAisleMatchPhase NewPhase);
 	void SetRemainingTime(float NewTime);
 	void SetCountdownTime(float NewTime);
-	void SetWinnerResult(const FString& InWinnerName, int32 InWinnerSlotIndex, float InWinnerPrice, bool bInIsDraw);
+	void SetWinnerResult(const FString& InWinnerName, float InWinnerPrice, bool bInWinnerIsPlayer, bool bInIsDraw);
 	void ClearWinnerResult();
-
-protected:
-	UFUNCTION()
-	void OnRep_MatchPhase();
-
-	UFUNCTION()
-	void OnRep_RemainingTime();
-
-	UFUNCTION()
-	void OnRep_WinnerInfo();
-
-	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 };

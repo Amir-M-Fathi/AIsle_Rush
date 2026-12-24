@@ -71,10 +71,11 @@ void AProductItem::ApplyProductData(const FProductData& NewData, bool bSimulateP
 	Tags.AddUnique(FName("Grabbable"));
 }
 
-void AProductItem::MarkAsThrown(AActor* InThrower, float MaxActiveDuration)
+void AProductItem::MarkAsThrown(AActor* InThrower, float MaxActiveDuration, float ChargeRatio)
 {
 	bWasThrown = true;
 	ThrowerActor = InThrower;
+	ThrownChargeRatio = FMath::Clamp(ChargeRatio, 0.0f, 1.0f);
 	if (UWorld* World = GetWorld())
 	{
 		ThrowExpireTime = World->GetTimeSeconds() + FMath::Max(0.1f, MaxActiveDuration);
@@ -86,6 +87,7 @@ void AProductItem::ClearThrownState()
 	bWasThrown = false;
 	ThrowerActor = nullptr;
 	ThrowExpireTime = 0.0f;
+	ThrownChargeRatio = 0.0f;
 }
 
 void AProductItem::HandleProductHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit)
@@ -160,12 +162,12 @@ void AProductItem::OnProductHitPlayer_Implementation(AActor* HitPlayer, float Im
 	switch (ProductData.EffectType)
 	{
 	case EProductEffectType::Stun:
-		HitCharacter->ApplyStun(ProductData.EffectDuration);
-		Destroy();
-		break;
-
-	case EProductEffectType::SpeedBoost:
-		HitCharacter->ApplySpeedBoost(ProductData.EffectStrength, ProductData.EffectDuration);
+		{
+			// Longer right-click charge = longer stun (1.0x at 0% up to 2.5x at 100% charge)
+			const float ChargeMultiplier = FMath::Lerp(1.0f, 2.5f, ThrownChargeRatio);
+			HitCharacter->ApplyStun(ProductData.EffectDuration * ChargeMultiplier);
+			Destroy();
+		}
 		break;
 
 	case EProductEffectType::Knockback:

@@ -1,89 +1,101 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Aisle_RushGameMode.h"
+#include "AisleShoppingCart.h"
 #include "Aisle_RushGameState.h"
 #include "Aisle_RushHUD.h"
-#include "Aisle_RushPlayerState.h"
+#include "CartScoreTrackerComponent.h"
+#include "Components/PrimitiveComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "ShelfSpawner.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerStart.h"
+#include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
 
 AAisle_RushGameMode::AAisle_RushGameMode()
 {
 	GameStateClass = AAisle_RushGameState::StaticClass();
-	PlayerStateClass = AAisle_RushPlayerState::StaticClass();
 	HUDClass = AAisle_RushHUD::StaticClass();
-	bUseSeamlessTravel = false;
+
+	// Directly load the user's BP_ShoppingCart Blueprint (no reparenting required!)
+	static ConstructorHelpers::FClassFinder<AActor> UserCartBP(TEXT("/Game/MyStuff/Blueprints/BP_ShoppingCart"));
+	if (UserCartBP.Succeeded())
+	{
+		CartBlueprintClass = UserCartBP.Class;
+	}
+	else
+	{
+		CartBlueprintClass = AAisleShoppingCart::StaticClass();
+	}
 }
 
 void AAisle_RushGameMode::BeginPlay()
 {
 	Super::BeginPlay();
 
-	if (AAisle_RushGameState* AisleGS = GetGameState<AAisle_RushGameState>())
+	BuildShuffledSpawnList();
+
+	if (bEnableTwoPlayerSplitscreen)
 	{
-		AisleGS->RequiredPlayers = MaxPlayers;
-		AisleGS->SetRemainingTime(MatchDurationSeconds);
-		AisleGS->SetCountdownTime(CountdownDurationSeconds);
-		AisleGS->SetMatchPhase(EAisleMatchPhase::WaitingForPlayers);
+		EnsureSecondLocalPlayer();
+		SeparatePlayersIfTooClose();
 	}
 
-	GetWorldTimerManager().SetTimer(MatchTickTimerHandle, this, &AAisle_RushGameMode::UpdateMatchTick, 0.25f, true);
+	RegisterAllLocalPlayers();
+
+	if (AAisle_RushGameState* AisleGS = GetGameState<AAisle_RushGameState>())
+	{
+		AisleGS->SetRemainingTime(MatchDurationSeconds);
+		AisleGS->SetMatchPhase(bAutoStartMatch ? EAisleMatchPhase::Countdown : EAisleMatchPhase::InProgress);
+	}
+
+	if (bAutoStartMatch)
+	{
+		StartCountdownOrMatch();
+		GetWorldTimerManager().SetTimer(MatchTickTimerHandle, this, &AAisle_RushGameMode::UpdateMatchTick, 0.25f, true);
+	}
 }
 
-void AAisle_RushGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
+void AAisle_RushGameMode::BuildShuffledSpawnList()
 {
-	if (GetNumPlayers() >= MaxPlayers)
+	ShuffledSpawns.Reset();
+	NextSpawnIndex = 0;
+
+	UWorld* World = GetWorld();
+	if (!World)
 	{
-		ErrorMessage = FString::Printf(TEXT("Match is full (%d/%d players)."), MaxPlayers, MaxPlayers);
 		return;
 	}
 
-	Super::PreLogin(Options, Address, UniqueId, ErrorMessage);
-}
-
-void AAisle_RushGameMode::PostLogin(APlayerController* NewPlayer)
-{
-	Super::PostLogin(NewPlayer);
-
-	AssignPlayerSlot(NewPlayer);
-
-	AAisle_RushGameState* AisleGS = GetGameState<AAisle_RushGameState>();
-	if (AisleGS && bAutoStartWhenFull && AisleGS->MatchPhase == EAisleMatchPhase::WaitingForPlayers && GetNumPlayers() >= MaxPlayers)
+	if (!SpawnPointTag.IsNone())
 	{
-		ForceStartMatch();
-	}
-}
-
-void AAisle_RushGameMode::Logout(AController* Exiting)
-{
-	Super::Logout(Exiting);
-
-	if (AAisle_RushGameState* AisleGS = GetGameState<AAisle_RushGameState>())
-	{
-		if (AisleGS->MatchPhase == EAisleMatchPhase::Countdown || AisleGS->MatchPhase == EAisleMatchPhase::InProgress)
+		for (TActorIterator<AActor> It(World); It; ++It)
 		{
-			if (GetNumPlayers() < MaxPlayers)
+			if (It->ActorHasTag(SpawnPointTag))
 			{
-				// If a player disconnects during an active 1v1 match, finish and award the remaining player
-				if (AisleGS->MatchPhase == EAisleMatchPhase::InProgress && GetNumPlayers() >= 1)
-				{
-					FinishMatch();
-				}
-				else
-				{
-					AisleGS->SetMatchPhase(EAisleMatchPhase::WaitingForPlayers);
-				}
+				ShuffledSpawns.Add(It->GetActorTransform());
 			}
 		}
+	}
+
+	for (TActorIterator<APlayerStart> It(World); It; ++It)
+	{
+		ShuffledSpawns.Add(It->GetActorTransform());
+	}
+
+	for (int32 i = ShuffledSpawns.Num() - 1; i > 0; --i)
+	{
+		const int32 j = FMath::RandRange(0, i);
+		ShuffledSpawns.Swap(i, j);
 	}
 }
 
 AActor* AAisle_RushGameMode::ChoosePlayerStart_Implementation(AController* Player)
 {
-	// Try to spread Player 1 and Player 2 across distinct PlayerStart actors
 	TArray<APlayerStart*> Starts;
 	for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It)
 	{
@@ -92,63 +104,230 @@ AActor* AAisle_RushGameMode::ChoosePlayerStart_Implementation(AController* Playe
 
 	if (Starts.Num() > 0)
 	{
-		int32 SlotIdx = 0;
-		if (const AAisle_RushPlayerState* PS = Player ? Player->GetPlayerState<AAisle_RushPlayerState>() : nullptr)
-		{
-			SlotIdx = FMath::Max(0, PS->GetPlayerSlotIndex());
-		}
-		else
-		{
-			SlotIdx = FMath::Max(0, GetNumPlayers() - 1);
-		}
-		return Starts[SlotIdx % Starts.Num()];
+		const int32 Idx = NextSpawnIndex % Starts.Num();
+		++NextSpawnIndex;
+		return Starts[Idx];
 	}
 
 	return Super::ChoosePlayerStart_Implementation(Player);
 }
 
-void AAisle_RushGameMode::AssignPlayerSlot(APlayerController* NewPlayer)
+void AAisle_RushGameMode::EnsureSecondLocalPlayer()
 {
-	if (!NewPlayer)
+	UWorld* World = GetWorld();
+	if (!World)
 	{
 		return;
 	}
 
-	AAisle_RushPlayerState* NewPS = NewPlayer->GetPlayerState<AAisle_RushPlayerState>();
-	if (!NewPS)
+	if (UGameplayStatics::GetPlayerController(World, 1) != nullptr)
 	{
 		return;
 	}
 
-	TSet<int32> UsedSlots;
-	if (const AGameStateBase* GS = GameState)
+	UGameplayStatics::CreatePlayer(World, 1, true);
+}
+
+void AAisle_RushGameMode::SeparatePlayersIfTooClose()
+{
+	UWorld* World = GetWorld();
+	if (!World)
 	{
-		for (APlayerState* PS : GS->PlayerArray)
+		return;
+	}
+
+	APlayerController* PC0 = UGameplayStatics::GetPlayerController(World, 0);
+	APlayerController* PC1 = UGameplayStatics::GetPlayerController(World, 1);
+	APawn* Pawn0 = PC0 ? PC0->GetPawn() : nullptr;
+	APawn* Pawn1 = PC1 ? PC1->GetPawn() : nullptr;
+	if (!Pawn0 || !Pawn1)
+	{
+		return;
+	}
+
+	const float Dist2D = FVector::Dist2D(Pawn0->GetActorLocation(), Pawn1->GetActorLocation());
+	if (Dist2D < PlayerSeparationDistance)
+	{
+		// Place Player 2 cleanly apart to the right of Player 1
+		const FVector Offset = Pawn0->GetActorRightVector().GetSafeNormal2D() * PlayerSeparationDistance;
+		Pawn1->SetActorLocation(Pawn0->GetActorLocation() + Offset, false, nullptr, ETeleportType::TeleportPhysics);
+	}
+}
+
+void AAisle_RushGameMode::SnapActorToFloor(AActor* Actor, AActor* IgnoreActor)
+{
+	UWorld* World = GetWorld();
+	if (!Actor || !World)
+	{
+		return;
+	}
+
+	const FVector CurrentLoc = Actor->GetActorLocation();
+	const FVector TraceStart = CurrentLoc + FVector(0.0f, 0.0f, 60.0f);
+	const FVector TraceEnd = CurrentLoc - FVector(0.0f, 0.0f, 1000.0f);
+
+	FHitResult Hit;
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(Actor);
+	if (IgnoreActor)
+	{
+		Params.AddIgnoredActor(IgnoreActor);
+	}
+	for (TActorIterator<APawn> It(World); It; ++It)
+	{
+		Params.AddIgnoredActor(*It);
+	}
+	for (const TObjectPtr<AActor>& Cart : SpawnedCarts)
+	{
+		if (IsValid(Cart))
 		{
-			if (PS && PS != NewPS)
+			Params.AddIgnoredActor(Cart);
+		}
+	}
+
+	if (World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_Visibility, Params))
+	{
+		// Measure only the cart's static mesh bounds (ignores tall trigger/overlap boxes)
+		float LowestZ = CurrentLoc.Z;
+		bool bFoundMesh = false;
+		TArray<UStaticMeshComponent*> MeshComps;
+		Actor->GetComponents<UStaticMeshComponent>(MeshComps);
+		for (const UStaticMeshComponent* MeshComp : MeshComps)
+		{
+			if (MeshComp && MeshComp->GetStaticMesh())
 			{
-				if (const AAisle_RushPlayerState* AislePS = Cast<AAisle_RushPlayerState>(PS))
+				const FBoxSphereBounds WorldBounds = MeshComp->Bounds;
+				const float MeshMinZ = WorldBounds.Origin.Z - WorldBounds.BoxExtent.Z;
+				if (!bFoundMesh || MeshMinZ < LowestZ)
 				{
-					if (AislePS->GetPlayerSlotIndex() >= 0)
-					{
-						UsedSlots.Add(AislePS->GetPlayerSlotIndex());
-					}
+					LowestZ = MeshMinZ;
+					bFoundMesh = true;
+				}
+			}
+		}
+
+		const float BottomOffset = bFoundMesh ? (LowestZ - CurrentLoc.Z) : 0.0f;
+		const FVector TargetLoc(CurrentLoc.X, CurrentLoc.Y, Hit.ImpactPoint.Z - BottomOffset + 1.0f);
+		Actor->SetActorLocation(TargetLoc, false, nullptr, ETeleportType::TeleportPhysics);
+
+		if (UPrimitiveComponent* RootPrim = Cast<UPrimitiveComponent>(Actor->GetRootComponent()))
+		{
+			RootPrim->SetPhysicsLinearVelocity(FVector::ZeroVector);
+			RootPrim->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		}
+	}
+}
+
+void AAisle_RushGameMode::EnsurePlayerCart(APlayerController* PC, int32 PlayerIndex, const FString& Label)
+{
+	UWorld* World = GetWorld();
+	if (!bAutoSpawnPlayerCarts || !PC || !World)
+	{
+		return;
+	}
+
+	APawn* PlayerPawn = PC->GetPawn();
+	if (!PlayerPawn)
+	{
+		return;
+	}
+
+	// Check if this player already has a tracked cart
+	for (const TObjectPtr<AActor>& ExistingCart : SpawnedCarts)
+	{
+		if (IsValid(ExistingCart))
+		{
+			if (UCartScoreTrackerComponent* Tracker = ExistingCart->FindComponentByClass<UCartScoreTrackerComponent>())
+			{
+				if (Tracker->OwnerPlayer.Get() == PlayerPawn)
+				{
+					Tracker->SetCartOwner(PlayerPawn, Label);
+					return;
 				}
 			}
 		}
 	}
 
-	int32 ChosenSlot = 0;
-	while (UsedSlots.Contains(ChosenSlot))
-	{
-		++ChosenSlot;
-	}
+	// Spawn each player's cart in front of them, offset to opposite sides so the two carts stay well separated
+	const float SideSign = (PlayerIndex == 0) ? -1.0f : 1.0f;
+	const FVector SpawnLoc = PlayerPawn->GetActorLocation()
+		+ PlayerPawn->GetActorForwardVector().GetSafeNormal2D() * 145.0f
+		+ PlayerPawn->GetActorRightVector().GetSafeNormal2D() * (SideSign * 95.0f);
+	const FRotator SpawnRot = FRotator(0.0f, PlayerPawn->GetActorRotation().Yaw, 0.0f);
 
-	NewPS->SetPlayerSlotIndex(ChosenSlot);
-	NewPS->SetPlayerName(FString::Printf(TEXT("Player %d"), ChosenSlot + 1));
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+
+	UClass* SpawnClass = CartBlueprintClass ? CartBlueprintClass.Get() : AAisleShoppingCart::StaticClass();
+	AActor* NewCart = World->SpawnActor<AActor>(SpawnClass, SpawnLoc, SpawnRot, Params);
+	if (NewCart)
+	{
+		NewCart->Tags.AddUnique(FName("ShoppingCart"));
+		NewCart->Tags.AddUnique(FName(*FString::Printf(TEXT("Cart_P%d"), PlayerIndex + 1)));
+
+		SnapActorToFloor(NewCart, PlayerPawn);
+
+		// Re-snap on next tick after BP_ShoppingCart's BeginPlay finishes so it never stays floating
+		TWeakObjectPtr<AActor> WeakCart(NewCart);
+		TWeakObjectPtr<AActor> WeakPawn(PlayerPawn);
+		World->GetTimerManager().SetTimerForNextTick([this, WeakCart, WeakPawn]()
+		{
+			if (WeakCart.IsValid())
+			{
+				SnapActorToFloor(WeakCart.Get(), WeakPawn.Get());
+			}
+		});
+
+		// Attach UCartScoreTrackerComponent dynamically so BP_ShoppingCart automatically tracks AProductItem prices!
+		UCartScoreTrackerComponent* Tracker = NewCart->FindComponentByClass<UCartScoreTrackerComponent>();
+		if (!Tracker)
+		{
+			Tracker = NewObject<UCartScoreTrackerComponent>(NewCart, TEXT("CartScoreTracker"));
+			if (Tracker)
+			{
+				Tracker->RegisterComponent();
+			}
+		}
+
+		if (Tracker)
+		{
+			Tracker->SetCartOwner(PlayerPawn, Label);
+		}
+
+		SpawnedCarts.Add(NewCart);
+	}
 }
 
-void AAisle_RushGameMode::ForceStartMatch()
+void AAisle_RushGameMode::RegisterAllLocalPlayers()
+{
+	UWorld* World = GetWorld();
+	AAisle_RushGameState* AisleGS = GetGameState<AAisle_RushGameState>();
+	if (!World || !AisleGS)
+	{
+		return;
+	}
+
+	for (int32 PlayerIdx = 0; PlayerIdx < 2; ++PlayerIdx)
+	{
+		if (APlayerController* PC = UGameplayStatics::GetPlayerController(World, PlayerIdx))
+		{
+			if (APawn* Pawn = PC->GetPawn())
+			{
+				const FString Name = (PlayerIdx == 0) ? TEXT("Player 1 (KB/M)") : TEXT("Player 2 (Pad)");
+				AisleGS->RegisterCompetitor(Pawn, Name, PlayerIdx == 0);
+				EnsurePlayerCart(PC, PlayerIdx, Name);
+			}
+		}
+	}
+}
+
+void AAisle_RushGameMode::StartMatch()
+{
+	StartCountdownOrMatch();
+	GetWorldTimerManager().SetTimer(MatchTickTimerHandle, this, &AAisle_RushGameMode::UpdateMatchTick, 0.25f, true);
+}
+
+void AAisle_RushGameMode::StartCountdownOrMatch()
 {
 	AAisle_RushGameState* AisleGS = GetGameState<AAisle_RushGameState>();
 	if (!AisleGS)
@@ -157,16 +336,10 @@ void AAisle_RushGameMode::ForceStartMatch()
 	}
 
 	AisleGS->ClearWinnerResult();
+	AisleGS->ResetAllScores();
+
 	InternalMatchRemaining = MatchDurationSeconds;
 	AisleGS->SetRemainingTime(InternalMatchRemaining);
-
-	for (APlayerState* PS : AisleGS->PlayerArray)
-	{
-		if (AAisle_RushPlayerState* AislePS = Cast<AAisle_RushPlayerState>(PS))
-		{
-			AislePS->ResetScore();
-		}
-	}
 
 	if (CountdownDurationSeconds > 0.0f)
 	{
@@ -187,7 +360,8 @@ void AAisle_RushGameMode::RestartMatch()
 		RespawnAllShelfSpawners();
 	}
 
-	ForceStartMatch();
+	RegisterAllLocalPlayers();
+	StartMatch();
 }
 
 void AAisle_RushGameMode::FinishMatch()
@@ -206,25 +380,20 @@ void AAisle_RushGameMode::FinishMatch()
 
 void AAisle_RushGameMode::EvaluateWinner(AAisle_RushGameState* AisleGS)
 {
-	TArray<AAisle_RushPlayerState*> Ranked = AisleGS->GetLeaderboardSorted();
+	TArray<FAisleCompetitorScore> Ranked = AisleGS->GetLeaderboardSorted();
 	if (Ranked.Num() == 0)
 	{
-		AisleGS->SetWinnerResult(TEXT("No Winner"), -1, 0.0f, true);
+		AisleGS->SetWinnerResult(TEXT("No Winner"), 0.0f, false, true);
 		return;
 	}
 
-	if (Ranked.Num() >= 2 && FMath::IsNearlyEqual(Ranked[0]->TotalPrice, Ranked[1]->TotalPrice))
+	if (Ranked.Num() >= 2 && FMath::IsNearlyEqual(Ranked[0].TotalPrice, Ranked[1].TotalPrice))
 	{
-		AisleGS->SetWinnerResult(TEXT("DRAW"), -1, Ranked[0]->TotalPrice, true);
+		AisleGS->SetWinnerResult(TEXT("DRAW"), Ranked[0].TotalPrice, false, true);
 		return;
 	}
 
-	AAisle_RushPlayerState* Winner = Ranked[0];
-	const FString DisplayName = Winner->GetPlayerName().IsEmpty()
-		? FString::Printf(TEXT("Player %d"), Winner->GetPlayerSlotIndex() + 1)
-		: Winner->GetPlayerName();
-
-	AisleGS->SetWinnerResult(DisplayName, Winner->GetPlayerSlotIndex(), Winner->TotalPrice, false);
+	AisleGS->SetWinnerResult(Ranked[0].CompetitorName, Ranked[0].TotalPrice, Ranked[0].bIsPlayer, false);
 }
 
 void AAisle_RushGameMode::UpdateMatchTick()
@@ -261,25 +430,37 @@ void AAisle_RushGameMode::UpdateMatchTick()
 	}
 }
 
-void AAisle_RushGameMode::AddPlayerPrice(AController* PlayerController, float Amount, int32 ItemCount)
+void AAisle_RushGameMode::RegisterCompetitor(AActor* CompetitorActor, const FString& DisplayName, bool bIsPlayer)
 {
-	if (!PlayerController)
+	if (AAisle_RushGameState* AisleGS = GetGameState<AAisle_RushGameState>())
+	{
+		AisleGS->RegisterCompetitor(CompetitorActor, DisplayName, bIsPlayer);
+	}
+}
+
+void AAisle_RushGameMode::AddPlayerPriceByIndex(int32 PlayerIndex, float Amount, int32 ItemCount)
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (APlayerController* PC = UGameplayStatics::GetPlayerController(World, PlayerIndex))
+		{
+			if (APawn* Pawn = PC->GetPawn())
+			{
+				AddCompetitorPrice(Pawn, Amount, ItemCount);
+			}
+		}
+	}
+}
+
+void AAisle_RushGameMode::AddCompetitorPrice(AActor* CompetitorActor, float Amount, int32 ItemCount)
+{
+	AAisle_RushGameState* AisleGS = GetGameState<AAisle_RushGameState>();
+	if (!AisleGS || !CompetitorActor)
 	{
 		return;
 	}
 
-	if (AAisle_RushPlayerState* PS = PlayerController->GetPlayerState<AAisle_RushPlayerState>())
-	{
-		PS->AddPrice(Amount, ItemCount);
-	}
-}
-
-void AAisle_RushGameMode::AddPlayerPriceByPawn(APawn* PlayerPawn, float Amount, int32 ItemCount)
-{
-	if (PlayerPawn)
-	{
-		AddPlayerPrice(PlayerPawn->GetController(), Amount, ItemCount);
-	}
+	AisleGS->AddCompetitorPrice(CompetitorActor, Amount, ItemCount);
 }
 
 void AAisle_RushGameMode::RespawnAllShelfSpawners()
