@@ -15,6 +15,7 @@
 #include "ProductItem.h"
 #include "CartScoreTrackerComponent.h"
 #include "EngineUtils.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "Aisle_Rush.h"
 
 AAisle_RushCharacter::AAisle_RushCharacter()
@@ -243,8 +244,12 @@ void AAisle_RushCharacter::DoCartInteract()
 		if (UPrimitiveComponent* CartRoot = Cast<UPrimitiveComponent>(ExistingCart->GetRootComponent()))
 		{
 			CartRoot->IgnoreActorWhenMoving(this, false);
-			CartRoot->SetSimulatePhysics(true);
-			CartRoot->WakeAllRigidBodies();
+			const UBodySetup* BodySetup = CartRoot->GetBodySetup();
+			if (BodySetup && BodySetup->GetCollisionTraceFlag() != CTF_UseComplexAsSimple)
+			{
+				CartRoot->SetSimulatePhysics(true);
+				CartRoot->WakeAllRigidBodies();
+			}
 		}
 		HeldCart = nullptr;
 		return;
@@ -292,6 +297,12 @@ void AAisle_RushCharacter::DoCartInteract()
 		HeldCartForwardDistance = FMath::Clamp(FVector::Dist2D(MyLoc, NearestCart->GetActorLocation()), 115.0f, 155.0f);
 		HeldCartZOffset = NearestCart->GetActorLocation().Z - MyLoc.Z;
 
+		UCartScoreTrackerComponent* Tracker = NearestCart->FindComponentByClass<UCartScoreTrackerComponent>();
+		if (Tracker)
+		{
+			Tracker->CaptureItemsBeforeSnap();
+		}
+
 		// Ignore collision between this player and their held cart so it never pushes them backward
 		if (UCapsuleComponent* Cap = GetCapsuleComponent())
 		{
@@ -301,6 +312,17 @@ void AAisle_RushCharacter::DoCartInteract()
 		{
 			CartRoot->IgnoreActorWhenMoving(this, true);
 			CartRoot->SetSimulatePhysics(false);
+		}
+
+		// Snap immediately to the held position AND carry all loose items inside BasketZone along in the same frame
+		const FVector ForwardFlat = GetActorForwardVector().GetSafeNormal2D();
+		const FVector TargetLoc = GetActorLocation() + ForwardFlat * HeldCartForwardDistance + FVector(0.0f, 0.0f, HeldCartZOffset + CartHeldZAdjust);
+		const FRotator TargetRot(0.0f, GetActorRotation().Yaw + CartHeldYawOffset, 0.0f);
+		NearestCart->SetActorLocationAndRotation(TargetLoc, TargetRot, false, nullptr, ETeleportType::TeleportPhysics);
+
+		if (Tracker)
+		{
+			Tracker->MoveCapturedItemsAfterSnap();
 		}
 	}
 }

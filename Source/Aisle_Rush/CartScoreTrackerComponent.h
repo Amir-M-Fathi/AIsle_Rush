@@ -59,6 +59,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cart|Ownership")
 	static bool CanPlayerPushCart(const AActor* CartActor, const AActor* PlayerActor);
 
+	/** Saves the cart transform and all loose items inside BasketZone right before snapping the cart to the player */
+	UFUNCTION(BlueprintCallable, Category = "Cart|Snap")
+	void CaptureItemsBeforeSnap();
+
+	/** Moves the previously captured items by the exact same transform delta as the cart so nothing spills on grab */
+	UFUNCTION(BlueprintCallable, Category = "Cart|Snap")
+	void MoveCapturedItemsAfterSnap();
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -67,4 +75,12 @@ private:
 
 	UPROPERTY()
 	TArray<TWeakObjectPtr<class AProductItem>> AttachedCartItems;
+
+	FTransform PreSnapCartTransform = FTransform::Identity;
+
+	UPROPERTY()
+	TArray<TWeakObjectPtr<class AProductItem>> ItemsBeforeSnap;
+
+	/** Shared oriented BasketZone containment check used by both scoring and snap carry-along */
+	bool IsLocationInsideBasket(const FVector& WorldLocation) const;
 };

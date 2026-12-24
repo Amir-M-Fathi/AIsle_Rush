@@ -3,6 +3,7 @@
 #include "CartScoreTrackerComponent.h"
 #include "Aisle_RushGameState.h"
 #include "ProductItem.h"
+#include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -63,6 +64,117 @@ bool UCartScoreTrackerComponent::CanPlayerPushCart(const AActor* CartActor, cons
 	return true;
 }
 
+bool UCartScoreTrackerComponent::IsLocationInsideBasket(const FVector& WorldLocation) const
+{
+	const AActor* CartActor = GetOwner();
+	if (!CartActor)
+	{
+		return false;
+	}
+
+	// Find the cart's BasketZone box so InteractTrigger / overhead widgets never inflate the capture volume
+	const UBoxComponent* BasketZone = nullptr;
+	TArray<UBoxComponent*> BoxComponents;
+	CartActor->GetComponents<UBoxComponent>(BoxComponents);
+	for (const UBoxComponent* Box : BoxComponents)
+	{
+		if (Box && Box->GetFName() == FName("BasketZone"))
+		{
+			BasketZone = Box;
+			break;
+		}
+	}
+
+	if (BasketZone)
+	{
+		const FVector LocalPos = BasketZone->GetComponentTransform().InverseTransformPosition(WorldLocation);
+		const FVector HalfExtent = BasketZone->GetUnscaledBoxExtent();
+		return FMath::Abs(LocalPos.X) <= HalfExtent.X &&
+			FMath::Abs(LocalPos.Y) <= HalfExtent.Y &&
+			FMath::Abs(LocalPos.Z) <= HalfExtent.Z;
+	}
+
+	// Fallback only if no BasketZone exists: use the cart's primary mesh bounds instead of full actor bounds
+	FBox FallbackBox(ForceInit);
+	if (const UStaticMeshComponent* CartMesh = Cast<UStaticMeshComponent>(CartActor->GetRootComponent()))
+	{
+		FallbackBox = CartMesh->Bounds.GetBox().ExpandBy(BoxPadding);
+	}
+	else
+	{
+		FVector Origin;
+		FVector Extent;
+		CartActor->GetActorBounds(true, Origin, Extent);
+		FallbackBox = FBox::BuildAABB(Origin, Extent + FVector(BoxPadding, BoxPadding, BoxPadding));
+	}
+	return FallbackBox.IsInsideOrOn(WorldLocation);
+}
+
+void UCartScoreTrackerComponent::CaptureItemsBeforeSnap()
+{
+	ItemsBeforeSnap.Empty();
+
+	AActor* CartActor = GetOwner();
+	UWorld* World = GetWorld();
+	if (!CartActor || !World)
+	{
+		return;
+	}
+
+	PreSnapCartTransform = CartActor->GetActorTransform();
+
+	for (TActorIterator<AProductItem> It(World); It; ++It)
+	{
+		AProductItem* Item = *It;
+		if (!IsValid(Item) || Item->IsHidden() || Item->GetAttachParentActor() != nullptr)
+		{
+			continue;
+		}
+
+		if (IsLocationInsideBasket(Item->GetActorLocation()))
+		{
+			ItemsBeforeSnap.Add(Item);
+		}
+	}
+}
+
+void UCartScoreTrackerComponent::MoveCapturedItemsAfterSnap()
+{
+	AActor* CartActor = GetOwner();
+	if (!CartActor || ItemsBeforeSnap.Num() == 0)
+	{
+		ItemsBeforeSnap.Empty();
+		return;
+	}
+
+	const FTransform NewCartTransform = CartActor->GetActorTransform();
+
+	for (const TWeakObjectPtr<AProductItem>& Entry : ItemsBeforeSnap)
+	{
+		AProductItem* Item = Entry.Get();
+		if (!IsValid(Item) || Item->GetAttachParentActor() != nullptr)
+		{
+			continue;
+		}
+
+		const FTransform RelativeTransform = Item->GetActorTransform().GetRelativeTransform(PreSnapCartTransform);
+		const FTransform TargetTransform = RelativeTransform * NewCartTransform;
+
+		Item->SetActorTransform(TargetTransform, false, nullptr, ETeleportType::TeleportPhysics);
+
+		if (UStaticMeshComponent* ItemMesh = Item->GetStaticMeshComponent())
+		{
+			if (ItemMesh->IsSimulatingPhysics())
+			{
+				ItemMesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
+				ItemMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+			}
+		}
+	}
+
+	ItemsBeforeSnap.Empty();
+}
+
 void UCartScoreTrackerComponent::RefreshCartScore()
 {
 	AActor* CartActor = GetOwner();
@@ -72,37 +184,11 @@ void UCartScoreTrackerComponent::RefreshCartScore()
 		return;
 	}
 
-	FVector Origin;
-	FVector Extent;
-	CartActor->GetActorBounds(false, Origin, Extent);
+	// Keep items completely loose (physics on, never attached). Just count whichever items are currently inside BasketZone.
+	AttachedCartItems.Empty();
+	float NewTotalPrice = 0.0f;
+	int32 NewItemCount = 0;
 
-	// Slightly padded box around the cart basket
-	const FVector PaddedExtent = Extent + FVector(BoxPadding, BoxPadding, BoxPadding + 10.0f);
-	const FBox CartBox = FBox::BuildAABB(Origin, PaddedExtent);
-
-	// 1. Clean out items that were grabbed back out of the cart (physics turned back on or detached) or destroyed
-	for (auto It = AttachedCartItems.CreateIterator(); It; ++It)
-	{
-		AProductItem* Item = It->Get();
-		if (!IsValid(Item) || Item->IsHidden())
-		{
-			It.RemoveCurrent();
-			continue;
-		}
-
-		UStaticMeshComponent* ItemMesh = Item->GetStaticMeshComponent();
-		const bool bWasGrabbedOut = (ItemMesh && ItemMesh->IsSimulatingPhysics()) || (Item->GetAttachParentActor() != CartActor);
-		if (bWasGrabbedOut)
-		{
-			if (Item->GetAttachParentActor() == CartActor)
-			{
-				Item->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
-			}
-			It.RemoveCurrent();
-		}
-	}
-
-	// 2. Attach newly dropped AProductItem actors inside the cart so they ride smoothly without falling through
 	for (TActorIterator<AProductItem> It(World); It; ++It)
 	{
 		AProductItem* Item = *It;
@@ -111,38 +197,15 @@ void UCartScoreTrackerComponent::RefreshCartScore()
 			continue;
 		}
 
-		// Already attached to this cart
-		if (Item->GetAttachParentActor() == CartActor)
-		{
-			continue;
-		}
-
-		// Skip items carried by another actor or cart
+		// Skip items currently being carried by a player
 		if (Item->GetAttachParentActor() != nullptr)
 		{
 			continue;
 		}
 
-		if (CartBox.IsInsideOrOn(Item->GetActorLocation()))
+		if (IsLocationInsideBasket(Item->GetActorLocation()))
 		{
-			Item->ClearThrownState();
-			if (UStaticMeshComponent* ItemMesh = Item->GetStaticMeshComponent())
-			{
-				ItemMesh->SetSimulatePhysics(false);
-				ItemMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-			}
-			Item->AttachToActor(CartActor, FAttachmentTransformRules::KeepWorldTransform);
-			AttachedCartItems.AddUnique(Item);
-		}
-	}
-
-	// 3. Recompute exact TotalPrice and ItemCount from all items riding in this cart
-	float NewTotalPrice = 0.0f;
-	int32 NewItemCount = 0;
-	for (const TWeakObjectPtr<AProductItem>& Entry : AttachedCartItems)
-	{
-		if (const AProductItem* Item = Entry.Get())
-		{
+			AttachedCartItems.Add(Item);
 			NewTotalPrice += Item->GetPrice();
 			++NewItemCount;
 		}
