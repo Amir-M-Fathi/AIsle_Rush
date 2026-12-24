@@ -1,64 +1,124 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Aisle_RushGameState.h"
-#include "Aisle_RushPlayerState.h"
-#include "Net/UnrealNetwork.h"
 
 AAisle_RushGameState::AAisle_RushGameState()
 {
-	bReplicates = true;
 }
 
-void AAisle_RushGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+void AAisle_RushGameState::RegisterCompetitor(AActor* CompetitorActor, const FString& DisplayName, bool bIsPlayer)
 {
-	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-
-	DOREPLIFETIME(AAisle_RushGameState, MatchPhase);
-	DOREPLIFETIME(AAisle_RushGameState, RemainingTime);
-	DOREPLIFETIME(AAisle_RushGameState, CountdownTime);
-	DOREPLIFETIME(AAisle_RushGameState, RequiredPlayers);
-	DOREPLIFETIME(AAisle_RushGameState, WinnerName);
-	DOREPLIFETIME(AAisle_RushGameState, WinnerSlotIndex);
-	DOREPLIFETIME(AAisle_RushGameState, WinnerPrice);
-	DOREPLIFETIME(AAisle_RushGameState, bIsDraw);
-}
-
-TArray<AAisle_RushPlayerState*> AAisle_RushGameState::GetLeaderboardSorted() const
-{
-	TArray<AAisle_RushPlayerState*> Result;
-	for (APlayerState* PS : PlayerArray)
+	if (!CompetitorActor)
 	{
-		if (AAisle_RushPlayerState* AislePS = Cast<AAisle_RushPlayerState>(PS))
+		return;
+	}
+
+	for (FAisleCompetitorScore& Entry : Competitors)
+	{
+		if (Entry.ActorRef.Get() == CompetitorActor)
 		{
-			Result.Add(AislePS);
+			Entry.CompetitorName = DisplayName;
+			Entry.bIsPlayer = bIsPlayer;
+			OnLeaderboardUpdated.Broadcast();
+			return;
 		}
 	}
 
-	Result.Sort([](const AAisle_RushPlayerState& A, const AAisle_RushPlayerState& B)
+	FAisleCompetitorScore NewEntry;
+	NewEntry.ActorRef = CompetitorActor;
+	NewEntry.CompetitorName = DisplayName.IsEmpty() ? (bIsPlayer ? TEXT("You") : TEXT("NPC")) : DisplayName;
+	NewEntry.TotalPrice = 0.0f;
+	NewEntry.ItemCount = 0;
+	NewEntry.bIsPlayer = bIsPlayer;
+	Competitors.Add(NewEntry);
+
+	OnLeaderboardUpdated.Broadcast();
+}
+
+void AAisle_RushGameState::AddCompetitorPrice(AActor* CompetitorActor, float Amount, int32 ItemCount)
+{
+	if (!CompetitorActor)
+	{
+		return;
+	}
+
+	for (FAisleCompetitorScore& Entry : Competitors)
+	{
+		if (Entry.ActorRef.Get() == CompetitorActor)
+		{
+			Entry.TotalPrice = FMath::Max(0.0f, Entry.TotalPrice + Amount);
+			Entry.ItemCount = FMath::Max(0, Entry.ItemCount + ItemCount);
+			OnLeaderboardUpdated.Broadcast();
+			return;
+		}
+	}
+
+	// Auto-register if not seen before
+	RegisterCompetitor(CompetitorActor, CompetitorActor->GetName(), false);
+	AddCompetitorPrice(CompetitorActor, Amount, ItemCount);
+}
+
+void AAisle_RushGameState::SetCompetitorScore(AActor* CompetitorActor, float NewTotalPrice, int32 NewItemCount)
+{
+	if (!CompetitorActor)
+	{
+		return;
+	}
+
+	for (FAisleCompetitorScore& Entry : Competitors)
+	{
+		if (Entry.ActorRef.Get() == CompetitorActor)
+		{
+			Entry.TotalPrice = FMath::Max(0.0f, NewTotalPrice);
+			Entry.ItemCount = FMath::Max(0, NewItemCount);
+			OnLeaderboardUpdated.Broadcast();
+			return;
+		}
+	}
+
+	RegisterCompetitor(CompetitorActor, CompetitorActor->GetName(), false);
+	SetCompetitorScore(CompetitorActor, NewTotalPrice, NewItemCount);
+}
+
+bool AAisle_RushGameState::GetCompetitorScore(const AActor* CompetitorActor, float& OutTotalPrice, int32& OutItemCount) const
+{
+	for (const FAisleCompetitorScore& Entry : Competitors)
+	{
+		if (Entry.ActorRef.Get() == CompetitorActor)
+		{
+			OutTotalPrice = Entry.TotalPrice;
+			OutItemCount = Entry.ItemCount;
+			return true;
+		}
+	}
+
+	OutTotalPrice = 0.0f;
+	OutItemCount = 0;
+	return false;
+}
+
+TArray<FAisleCompetitorScore> AAisle_RushGameState::GetLeaderboardSorted() const
+{
+	TArray<FAisleCompetitorScore> Sorted = Competitors;
+	Sorted.RemoveAll([](const FAisleCompetitorScore& Entry)
+	{
+		return !Entry.ActorRef.IsValid();
+	});
+
+	Sorted.Sort([](const FAisleCompetitorScore& A, const FAisleCompetitorScore& B)
 	{
 		if (!FMath::IsNearlyEqual(A.TotalPrice, B.TotalPrice))
 		{
 			return A.TotalPrice > B.TotalPrice;
 		}
-		return A.ItemCount > B.ItemCount;
+		if (A.ItemCount != B.ItemCount)
+		{
+			return A.ItemCount > B.ItemCount;
+		}
+		return A.bIsPlayer && !B.bIsPlayer;
 	});
 
-	return Result;
-}
-
-AAisle_RushPlayerState* AAisle_RushGameState::GetOpponentPlayerState(const APlayerState* SelfPlayerState) const
-{
-	for (APlayerState* PS : PlayerArray)
-	{
-		if (PS && PS != SelfPlayerState)
-		{
-			if (AAisle_RushPlayerState* AislePS = Cast<AAisle_RushPlayerState>(PS))
-			{
-				return AislePS;
-			}
-		}
-	}
-	return nullptr;
+	return Sorted;
 }
 
 FString AAisle_RushGameState::GetFormattedRemainingTime() const
@@ -69,9 +129,19 @@ FString AAisle_RushGameState::GetFormattedRemainingTime() const
 	return FString::Printf(TEXT("%02d:%02d"), Minutes, Seconds);
 }
 
+void AAisle_RushGameState::ResetAllScores()
+{
+	for (FAisleCompetitorScore& Entry : Competitors)
+	{
+		Entry.TotalPrice = 0.0f;
+		Entry.ItemCount = 0;
+	}
+	OnLeaderboardUpdated.Broadcast();
+}
+
 void AAisle_RushGameState::SetMatchPhase(EAisleMatchPhase NewPhase)
 {
-	if (!HasAuthority() || MatchPhase == NewPhase)
+	if (MatchPhase == NewPhase)
 	{
 		return;
 	}
@@ -82,66 +152,28 @@ void AAisle_RushGameState::SetMatchPhase(EAisleMatchPhase NewPhase)
 
 void AAisle_RushGameState::SetRemainingTime(float NewTime)
 {
-	if (!HasAuthority())
-	{
-		return;
-	}
-
 	RemainingTime = FMath::Max(0.0f, NewTime);
 	OnMatchTimeUpdated.Broadcast(RemainingTime);
 }
 
 void AAisle_RushGameState::SetCountdownTime(float NewTime)
 {
-	if (!HasAuthority())
-	{
-		return;
-	}
-
 	CountdownTime = FMath::Max(0.0f, NewTime);
 }
 
-void AAisle_RushGameState::SetWinnerResult(const FString& InWinnerName, int32 InWinnerSlotIndex, float InWinnerPrice, bool bInIsDraw)
+void AAisle_RushGameState::SetWinnerResult(const FString& InWinnerName, float InWinnerPrice, bool bInWinnerIsPlayer, bool bInIsDraw)
 {
-	if (!HasAuthority())
-	{
-		return;
-	}
-
 	WinnerName = InWinnerName;
-	WinnerSlotIndex = InWinnerSlotIndex;
 	WinnerPrice = InWinnerPrice;
+	bWinnerIsPlayer = bInWinnerIsPlayer;
 	bIsDraw = bInIsDraw;
 	OnMatchFinished.Broadcast(WinnerName, WinnerPrice, bIsDraw);
 }
 
 void AAisle_RushGameState::ClearWinnerResult()
 {
-	if (!HasAuthority())
-	{
-		return;
-	}
-
 	WinnerName.Reset();
-	WinnerSlotIndex = -1;
 	WinnerPrice = 0.0f;
+	bWinnerIsPlayer = false;
 	bIsDraw = false;
-}
-
-void AAisle_RushGameState::OnRep_MatchPhase()
-{
-	OnMatchPhaseChanged.Broadcast(MatchPhase);
-}
-
-void AAisle_RushGameState::OnRep_RemainingTime()
-{
-	OnMatchTimeUpdated.Broadcast(RemainingTime);
-}
-
-void AAisle_RushGameState::OnRep_WinnerInfo()
-{
-	if (MatchPhase == EAisleMatchPhase::Finished)
-	{
-		OnMatchFinished.Broadcast(WinnerName, WinnerPrice, bIsDraw);
-	}
 }

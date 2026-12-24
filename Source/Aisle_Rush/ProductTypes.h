@@ -7,6 +7,7 @@
 #include "ProductTypes.generated.h"
 
 class UStaticMesh;
+class UTexture2D;
 class AProductItem;
 
 /**
@@ -17,7 +18,7 @@ enum class EProductEffectType : uint8
 {
 	None       UMETA(DisplayName = "None"),
 	Stun       UMETA(DisplayName = "Stun"),
-	SpeedBoost UMETA(DisplayName = "Speed Boost"),
+	Shield     UMETA(DisplayName = "Shield"),
 	Knockback  UMETA(DisplayName = "Knockback"),
 	Custom     UMETA(DisplayName = "Custom (Blueprint)")
 };
@@ -59,6 +60,10 @@ struct AISLE_RUSH_API FProductData : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product")
 	UStaticMesh* Mesh = nullptr;
 
+	/** Optional 2D icon shown in the 2-slot hotbar HUD instead of the text name */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product")
+	UTexture2D* Icon = nullptr;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product")
 	FVector MeshScale = FVector(1.0f, 1.0f, 1.0f);
 
@@ -83,11 +88,11 @@ struct AISLE_RUSH_API FProductData : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product|Ability")
 	EProductEffectType EffectType = EProductEffectType::None;
 
-	/** Duration in seconds for Stun or SpeedBoost effects */
+	/** Duration in seconds for Stun (base at 0% charge) or Shield effects */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product|Ability", meta = (ClampMin = "0.1"))
 	float EffectDuration = 1.0f;
 
-	/** Strength multiplier for SpeedBoost or launch strength for Knockback */
+	/** Launch strength for Knockback effect */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product|Ability", meta = (ClampMin = "0.0"))
 	float EffectStrength = 1.5f;
 

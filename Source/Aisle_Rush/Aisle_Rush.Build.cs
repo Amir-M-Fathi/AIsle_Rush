@@ -18,10 +18,7 @@ public class Aisle_Rush : ModuleRules
 			"StateTreeModule",
 			"GameplayStateTreeModule",
 			"UMG",
-			"Slate",
-			"SlateCore",
-			"Sockets",
-			"Networking"
+			"Slate"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] { });

@@ -63,11 +63,6 @@ bool AShelfSpawner::DoesActorMatchShelfFilter(const AActor* Actor) const
 
 void AShelfSpawner::ClearSpawnedProducts()
 {
-	if (!HasAuthority())
-	{
-		return;
-	}
-
 	for (AActor* Product : SpawnedProducts)
 	{
 		if (IsValid(Product))
@@ -93,11 +88,6 @@ TArray<AActor*> AShelfSpawner::GetSpawnedProducts() const
 
 void AShelfSpawner::RespawnAllProducts()
 {
-	if (!HasAuthority())
-	{
-		return;
-	}
-
 	ClearSpawnedProducts();
 
 	UWorld* World = GetWorld();
@@ -207,13 +197,24 @@ void AShelfSpawner::RespawnAllProducts()
 					{
 						if (AProductItem* NewItem = Cast<AProductItem>(NewActor))
 						{
-							NewItem->ApplyProductData(*ChosenData);
+							NewItem->ApplyProductData(*ChosenData, !bLockProductsOnShelf);
 						}
 						else if (UStaticMeshComponent* MeshComp = NewActor->FindComponentByClass<UStaticMeshComponent>())
 						{
 							if (ChosenData->Mesh)
 							{
 								MeshComp->SetStaticMesh(ChosenData->Mesh);
+							}
+							if (bLockProductsOnShelf)
+							{
+								MeshComp->SetSimulatePhysics(false);
+							}
+
+							// Tag non-AProductItem actors (e.g. BP_GrabbableObject) so Consume / Effects work on them too
+							if (ChosenData->EffectType == EProductEffectType::Shield)
+							{
+								NewActor->Tags.AddUnique(FName("Effect_Shield"));
+								NewActor->Tags.AddUnique(FName(*FString::Printf(TEXT("EffectDur_%.2f"), ChosenData->EffectDuration)));
 							}
 						}
 						SpawnedProducts.Add(NewActor);
