@@ -21,7 +21,9 @@ public class Aisle_Rush : ModuleRules
 			"Slate"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { });
+		PrivateDependencyModuleNames.AddRange(new string[] {
+			"PhysicsCore"
+		});
 
 		PublicIncludePaths.AddRange(new string[] {
 			"Aisle_Rush",
