@@ -3,6 +3,7 @@
 #include "Aisle_RushHUD.h"
 #include "Aisle_RushCharacter.h"
 #include "Aisle_RushGameState.h"
+#include "CartScoreTrackerComponent.h"
 #include "GrabComponent.h"
 #include "ProductItem.h"
 #include "Engine/Canvas.h"
@@ -10,6 +11,7 @@
 #include "Engine/Font.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 
 AAisle_RushHUD::AAisle_RushHUD()
@@ -28,6 +30,11 @@ void AAisle_RushHUD::DrawHUD()
 	const float CenterX = Canvas->ClipX * 0.5f;
 	const float CenterY = Canvas->ClipY * 0.5f;
 	UFont* Font = GEngine ? GEngine->GetLargeFont() : nullptr;
+
+	if (bShowCartPrices && Font)
+	{
+		DrawFloatingCartPrices(Font);
+	}
 
 	if (bShowLeaderboard && Font)
 	{
@@ -335,5 +342,78 @@ void AAisle_RushHUD::DrawMatchLeaderboard(UFont* Font, float CenterX)
 		float HH = 0.0f;
 		GetTextSize(Hint, HW, HH, Font, 1.0f);
 		DrawText(Hint, FLinearColor(0.8f, 0.85f, 0.9f, 1.0f), CenterX - HW * 0.5f, CardY + CardH - 36.0f, Font, 1.0f, false);
+	}
+}
+
+void AAisle_RushHUD::DrawFloatingCartPrices(UFont* Font)
+{
+	UWorld* World = GetWorld();
+	APlayerController* PC = GetOwningPlayerController();
+	if (!World || !PC || !Canvas)
+	{
+		return;
+	}
+
+	FVector CamLoc;
+	FRotator CamRot;
+	PC->GetPlayerViewPoint(CamLoc, CamRot);
+	const FVector CamForward = CamRot.Vector();
+
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		AActor* CartActor = *It;
+		if (!IsValid(CartActor))
+		{
+			continue;
+		}
+
+		const UCartScoreTrackerComponent* Tracker = CartActor->FindComponentByClass<UCartScoreTrackerComponent>();
+		if (!Tracker)
+		{
+			continue;
+		}
+
+		const FVector WorldPos = CartActor->GetActorLocation() + FVector(0.0f, 0.0f, CartPriceHeightOffset);
+		const FVector ToCart = WorldPos - CamLoc;
+		const float Dist = ToCart.Size();
+
+		// Skip carts behind this camera or too far away
+		if (Dist > MaxCartPriceDistance || FVector::DotProduct(CamForward, ToCart) <= 0.0f)
+		{
+			continue;
+		}
+
+		// Official split-screen-safe projection: returns coordinates strictly relative to THIS player's viewport half
+		FVector2D ScreenPos;
+		if (!PC->ProjectWorldLocationToScreen(WorldPos, ScreenPos, true))
+		{
+			continue;
+		}
+
+		// Keep strictly inside this player's split-screen viewport bounds
+		if (ScreenPos.X < 0.0f || ScreenPos.X > Canvas->ClipX || ScreenPos.Y < 0.0f || ScreenPos.Y > Canvas->ClipY)
+		{
+			continue;
+		}
+
+		const FString Label = FString::Printf(TEXT("$%.0f"), Tracker->CurrentTotalPrice);
+		float TW = 0.0f;
+		float TH = 0.0f;
+		GetTextSize(Label, TW, TH, Font, CartPriceScale);
+
+		const bool bIsMyCart = (Tracker->OwnerPlayer.Get() == PC->GetPawn());
+		const FLinearColor AccentColor = bIsMyCart
+			? FLinearColor(0.25f, 0.95f, 1.0f, 1.0f)
+			: FLinearColor(1.0f, 0.82f, 0.2f, 1.0f);
+
+		const float PadX = 10.0f;
+		const float PadY = 4.0f;
+		const float BoxW = TW + PadX * 2.0f;
+		const float BoxH = TH + PadY * 2.0f;
+		const float BoxX = ScreenPos.X - BoxW * 0.5f;
+		const float BoxY = ScreenPos.Y - BoxH * 0.5f;
+
+		DrawRect(FLinearColor(0.03f, 0.05f, 0.08f, 0.78f), BoxX, BoxY, BoxW, BoxH);
+		DrawText(Label, AccentColor, BoxX + PadX, BoxY + PadY, Font, CartPriceScale, false);
 	}
 }

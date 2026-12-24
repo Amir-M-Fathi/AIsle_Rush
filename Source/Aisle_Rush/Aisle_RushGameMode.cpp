@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Aisle_RushGameMode.h"
+#include "AisleCheckoutZone.h"
 #include "AisleShoppingCart.h"
 #include "Aisle_RushGameState.h"
 #include "Aisle_RushHUD.h"
@@ -380,6 +381,40 @@ void AAisle_RushGameMode::FinishMatch()
 
 void AAisle_RushGameMode::EvaluateWinner(AAisle_RushGameState* AisleGS)
 {
+	// If a blue CheckoutZone exists in the level, only carts inside it count their TotalPrice at 0:00!
+	if (UWorld* World = GetWorld())
+	{
+		TArray<AAisleCheckoutZone*> Zones;
+		for (TActorIterator<AAisleCheckoutZone> It(World); It; ++It)
+		{
+			Zones.Add(*It);
+		}
+
+		if (Zones.Num() > 0)
+		{
+			for (int32 PlayerIdx = 0; PlayerIdx < 2; ++PlayerIdx)
+			{
+				if (APawn* Pawn = UGameplayStatics::GetPlayerPawn(World, PlayerIdx))
+				{
+					bool bCartInAnyZone = false;
+					for (const AAisleCheckoutZone* Zone : Zones)
+					{
+						if (Zone && Zone->IsPlayerCartInsideZone(Pawn))
+						{
+							bCartInAnyZone = true;
+							break;
+						}
+					}
+
+					if (!bCartInAnyZone)
+					{
+						AisleGS->SetCompetitorScore(Pawn, 0.0f, 0);
+					}
+				}
+			}
+		}
+	}
+
 	TArray<FAisleCompetitorScore> Ranked = AisleGS->GetLeaderboardSorted();
 	if (Ranked.Num() == 0)
 	{

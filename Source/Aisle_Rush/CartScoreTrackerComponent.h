@@ -51,6 +51,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cart|Score")
 	void RefreshCartScore();
 
+	/** Returns true if PlayerActor is allowed to push/move this cart (owner only) */
+	UFUNCTION(BlueprintPure, Category = "Cart|Ownership")
+	bool CanActorMoveCart(const AActor* PlayerActor) const;
+
+	/** Static helper for BP_ShoppingCart's E-key graph: returns true if PlayerActor owns CartActor */
+	UFUNCTION(BlueprintPure, Category = "Cart|Ownership")
+	static bool CanPlayerPushCart(const AActor* CartActor, const AActor* PlayerActor);
+
 protected:
 	virtual void BeginPlay() override;
 

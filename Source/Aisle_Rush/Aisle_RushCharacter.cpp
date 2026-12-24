@@ -13,6 +13,7 @@
 #include "TimerManager.h"
 #include "GrabComponent.h"
 #include "ProductItem.h"
+#include "CartScoreTrackerComponent.h"
 #include "EngineUtils.h"
 #include "Aisle_Rush.h"
 
@@ -269,6 +270,11 @@ void AAisle_RushCharacter::DoCartInteract()
 		}
 		const bool bIsCart = Candidate->ActorHasTag(FName("ShoppingCart")) || Candidate->GetName().Contains(TEXT("ShoppingCart"));
 		if (!bIsCart)
+		{
+			continue;
+		}
+		// Only allow moving this player's OWN cart (rivals can still steal items inside it!)
+		if (!UCartScoreTrackerComponent::CanPlayerPushCart(Candidate, this))
 		{
 			continue;
 		}

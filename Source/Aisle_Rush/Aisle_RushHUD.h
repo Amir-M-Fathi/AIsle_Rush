@@ -43,8 +43,25 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crosshair", meta = (ClampMin = "0.5"))
 	float NameScale = 1.25f;
 
+	/** Draws a clean price tag above every BP_ShoppingCart on BOTH split-screen viewports (always upright & facing camera) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cart Prices")
+	bool bShowCartPrices = true;
+
+	/** Height (cm) above the cart center where the price label floats */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cart Prices", meta = (ClampMin = "40.0"))
+	float CartPriceHeightOffset = 160.0f;
+
+	/** Font scale for the floating cart price label */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cart Prices", meta = (ClampMin = "0.5"))
+	float CartPriceScale = 1.2f;
+
+	/** Maximum distance (cm) at which floating cart prices are drawn */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cart Prices", meta = (ClampMin = "200.0"))
+	float MaxCartPriceDistance = 2500.0f;
+
 	virtual void DrawHUD() override;
 
 private:
 	void DrawMatchLeaderboard(UFont* Font, float CenterX);
+	void DrawFloatingCartPrices(UFont* Font);
 };

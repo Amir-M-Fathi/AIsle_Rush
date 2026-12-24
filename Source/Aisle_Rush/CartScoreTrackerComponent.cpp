@@ -35,6 +35,34 @@ void UCartScoreTrackerComponent::SetCartOwner(AActor* NewOwner, const FString& D
 	RefreshCartScore();
 }
 
+bool UCartScoreTrackerComponent::CanActorMoveCart(const AActor* PlayerActor) const
+{
+	if (!PlayerActor)
+	{
+		return false;
+	}
+	if (!OwnerPlayer.IsValid())
+	{
+		return true;
+	}
+	return OwnerPlayer.Get() == PlayerActor;
+}
+
+bool UCartScoreTrackerComponent::CanPlayerPushCart(const AActor* CartActor, const AActor* PlayerActor)
+{
+	if (!CartActor || !PlayerActor)
+	{
+		return false;
+	}
+
+	if (const UCartScoreTrackerComponent* Tracker = CartActor->FindComponentByClass<UCartScoreTrackerComponent>())
+	{
+		return Tracker->CanActorMoveCart(PlayerActor);
+	}
+
+	return true;
+}
+
 void UCartScoreTrackerComponent::RefreshCartScore()
 {
 	AActor* CartActor = GetOwner();
