@@ -161,12 +161,20 @@ void AAisle_RushGameState::SetCountdownTime(float NewTime)
 	CountdownTime = FMath::Max(0.0f, NewTime);
 }
 
-void AAisle_RushGameState::SetWinnerResult(const FString& InWinnerName, float InWinnerPrice, bool bInWinnerIsPlayer, bool bInIsDraw)
+void AAisle_RushGameState::SetTargetPrice(float NewTargetPrice)
+{
+	TargetPrice = FMath::Max(0.0f, NewTargetPrice);
+	OnTargetPriceChanged.Broadcast(TargetPrice);
+}
+
+void AAisle_RushGameState::SetWinnerResult(const FString& InWinnerName, float InWinnerPrice, bool bInWinnerIsPlayer, bool bInIsDraw, int32 InWinnerPlayerIndex, bool bInWonByTargetPrice)
 {
 	WinnerName = InWinnerName;
 	WinnerPrice = InWinnerPrice;
 	bWinnerIsPlayer = bInWinnerIsPlayer;
 	bIsDraw = bInIsDraw;
+	WinnerPlayerIndex = InWinnerPlayerIndex;
+	bWonByTargetPrice = bInWonByTargetPrice;
 	OnMatchFinished.Broadcast(WinnerName, WinnerPrice, bIsDraw);
 }
 
@@ -174,6 +182,8 @@ void AAisle_RushGameState::ClearWinnerResult()
 {
 	WinnerName.Reset();
 	WinnerPrice = 0.0f;
+	WinnerPlayerIndex = -1;
 	bWinnerIsPlayer = false;
 	bIsDraw = false;
+	bWonByTargetPrice = false;
 }

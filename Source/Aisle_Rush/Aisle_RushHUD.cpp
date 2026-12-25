@@ -36,9 +36,18 @@ void AAisle_RushHUD::DrawHUD()
 		DrawFloatingCartPrices(Font);
 	}
 
+	if (bShowTargetPrice && Font)
+	{
+		DrawTargetPriceBadge(Font, CenterX);
+	}
+
 	if (bShowLeaderboard && Font)
 	{
 		DrawMatchLeaderboard(Font, CenterX);
+	}
+	else if (Font)
+	{
+		DrawFinishBanner(Font, CenterX);
 	}
 
 	if (!bShowCrosshair)
@@ -230,6 +239,108 @@ void AAisle_RushHUD::DrawHUD()
 			}
 		}
 	}
+}
+
+void AAisle_RushHUD::DrawTargetPriceBadge(UFont* Font, float CenterX)
+{
+	const UWorld* World = GetWorld();
+	const AAisle_RushGameState* GS = World ? World->GetGameState<AAisle_RushGameState>() : nullptr;
+	if (!GS)
+	{
+		return;
+	}
+
+	const FString TargetText = FString::Printf(TEXT("TARGET: $%.0f"), GS->TargetPrice);
+	FString TimerText;
+	FLinearColor TimerColor = FLinearColor::White;
+	switch (GS->MatchPhase)
+	{
+	case EAisleMatchPhase::Countdown:
+		TimerText = FString::Printf(TEXT("START IN %d"), FMath::CeilToInt(GS->CountdownTime));
+		TimerColor = FLinearColor(1.0f, 0.85f, 0.2f, 1.0f);
+		break;
+	case EAisleMatchPhase::InProgress:
+		TimerText = GS->GetFormattedRemainingTime();
+		TimerColor = (GS->RemainingTime <= 15.0f) ? FLinearColor(1.0f, 0.35f, 0.35f, 1.0f) : FLinearColor::White;
+		break;
+	case EAisleMatchPhase::Finished:
+		TimerText = GS->bWonByTargetPrice ? GS->GetFormattedRemainingTime() : TEXT("00:00");
+		TimerColor = FLinearColor(1.0f, 0.85f, 0.2f, 1.0f);
+		break;
+	}
+
+	const float TextScale = 1.25f;
+	const float Gap = 20.0f;
+	const float PadX = 16.0f;
+	const float PadY = 6.0f;
+
+	float TargetW = 0.0f, TargetH = 0.0f;
+	GetTextSize(TargetText, TargetW, TargetH, Font, TextScale);
+	float TimerW = 0.0f, TimerH = 0.0f;
+	GetTextSize(TimerText, TimerW, TimerH, Font, TextScale);
+
+	const float BoxW = TargetW + Gap + TimerW + PadX * 2.0f;
+	const float BoxH = FMath::Max(TargetH, TimerH) + PadY * 2.0f;
+	const float BoxX = CenterX - BoxW * 0.5f;
+	const float BoxY = 14.0f;
+
+	DrawRect(FLinearColor(0.03f, 0.05f, 0.08f, 0.80f), BoxX, BoxY, BoxW, BoxH);
+	DrawRect(FLinearColor(1.0f, 0.85f, 0.2f, 1.0f), BoxX, BoxY, BoxW, 2.5f);
+	DrawText(TargetText, FLinearColor(1.0f, 0.90f, 0.35f, 1.0f), BoxX + PadX, BoxY + PadY, Font, TextScale, false);
+	DrawText(TimerText, TimerColor, BoxX + PadX + TargetW + Gap, BoxY + PadY, Font, TextScale, false);
+}
+
+void AAisle_RushHUD::DrawFinishBanner(UFont* Font, float CenterX)
+{
+	const UWorld* World = GetWorld();
+	const AAisle_RushGameState* GS = World ? World->GetGameState<AAisle_RushGameState>() : nullptr;
+	if (!GS || GS->MatchPhase != EAisleMatchPhase::Finished)
+	{
+		return;
+	}
+
+	const APlayerController* PC = GetOwningPlayerController();
+	const APawn* MyPawn = PC ? PC->GetPawn() : nullptr;
+	int32 MyPlayerIdx = -1;
+	if (MyPawn)
+	{
+		if (MyPawn->ActorHasTag(FName("Player1")))
+		{
+			MyPlayerIdx = 0;
+		}
+		else if (MyPawn->ActorHasTag(FName("Player2")))
+		{
+			MyPlayerIdx = 1;
+		}
+	}
+
+	const bool bIAmWinner = (!GS->bIsDraw && MyPlayerIdx >= 0 && GS->WinnerPlayerIndex == MyPlayerIdx);
+	const FString Title = GS->bIsDraw
+		? TEXT("DRAW!")
+		: (bIAmWinner ? TEXT("YOU WIN!") : FString::Printf(TEXT("%s WINS!"), *GS->WinnerName.ToUpper()));
+	const FString SubTitle = GS->bIsDraw
+		? FString::Printf(TEXT("Both carts tied at $%.0f"), GS->WinnerPrice)
+		: FString::Printf(TEXT("%s reached $%.0f"), *GS->WinnerName, GS->WinnerPrice);
+
+	const float CenterY = Canvas->ClipY * 0.5f;
+	const float CardW = 340.0f;
+	const float CardH = 110.0f;
+	const float CardX = CenterX - CardW * 0.5f;
+	const float CardY = CenterY - CardH * 0.5f;
+	const FLinearColor AccentColor = GS->bIsDraw
+		? FLinearColor(0.85f, 0.85f, 0.9f, 1.0f)
+		: (bIAmWinner ? FLinearColor(0.2f, 1.0f, 0.45f, 1.0f) : FLinearColor(1.0f, 0.35f, 0.35f, 1.0f));
+
+	DrawRect(FLinearColor(0.03f, 0.05f, 0.09f, 0.92f), CardX, CardY, CardW, CardH);
+	DrawRect(AccentColor, CardX, CardY, CardW, 4.0f);
+
+	float TW = 0.0f, TH = 0.0f;
+	GetTextSize(Title, TW, TH, Font, 1.8f);
+	DrawText(Title, AccentColor, CenterX - TW * 0.5f, CardY + 20.0f, Font, 1.8f, false);
+
+	float SW = 0.0f, SH = 0.0f;
+	GetTextSize(SubTitle, SW, SH, Font, 1.05f);
+	DrawText(SubTitle, FLinearColor::White, CenterX - SW * 0.5f, CardY + 68.0f, Font, 1.05f, false);
 }
 
 void AAisle_RushHUD::DrawMatchLeaderboard(UFont* Font, float CenterX)

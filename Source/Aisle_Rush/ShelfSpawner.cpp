@@ -35,25 +35,38 @@ bool AShelfSpawner::DoesActorMatchShelfFilter(const AActor* Actor) const
 		return false;
 	}
 
-	if (Actor->GetName().Contains(ShelfNameFilter, ESearchCase::IgnoreCase))
+	// Support comma-separated filters, e.g. "shelf-bags, shelf-end"
+	TArray<FString> Filters;
+	ShelfNameFilter.ParseIntoArray(Filters, TEXT(","), true);
+
+	for (FString& Filter : Filters)
 	{
-		return true;
-	}
+		Filter.TrimStartAndEndInline();
+		if (Filter.IsEmpty())
+		{
+			continue;
+		}
+
+		if (Actor->GetName().Contains(Filter, ESearchCase::IgnoreCase))
+		{
+			return true;
+		}
 
 #if WITH_EDITOR
-	if (Actor->GetActorLabel().Contains(ShelfNameFilter, ESearchCase::IgnoreCase))
-	{
-		return true;
-	}
+		if (Actor->GetActorLabel().Contains(Filter, ESearchCase::IgnoreCase))
+		{
+			return true;
+		}
 #endif
 
-	if (const UStaticMeshComponent* MeshComp = Actor->FindComponentByClass<UStaticMeshComponent>())
-	{
-		if (const UStaticMesh* StaticMesh = MeshComp->GetStaticMesh())
+		if (const UStaticMeshComponent* MeshComp = Actor->FindComponentByClass<UStaticMeshComponent>())
 		{
-			if (StaticMesh->GetName().Contains(ShelfNameFilter, ESearchCase::IgnoreCase))
+			if (const UStaticMesh* StaticMesh = MeshComp->GetStaticMesh())
 			{
-				return true;
+				if (StaticMesh->GetName().Contains(Filter, ESearchCase::IgnoreCase))
+				{
+					return true;
+				}
 			}
 		}
 	}
@@ -121,6 +134,10 @@ void AShelfSpawner::RespawnAllProducts()
 	UClass* SpawnClass = ProductActorClass ? ProductActorClass.Get() : AProductItem::StaticClass();
 	const int32 NumSlots = FMath::Max(1, SlotsPerRow);
 
+	// Sort a copy of row heights ascending so each row's surface trace stays within its own vertical band
+	TArray<float> SortedHeights = RowHeightFractions;
+	SortedHeights.Sort();
+
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
 		AActor* ShelfActor = *It;
@@ -128,6 +145,9 @@ void AShelfSpawner::RespawnAllProducts()
 		{
 			continue;
 		}
+
+		TArray<UStaticMeshComponent*> ShelfMeshes;
+		ShelfActor->GetComponents<UStaticMeshComponent>(ShelfMeshes);
 
 		FVector Origin;
 		FVector BoxExtent;
@@ -138,9 +158,20 @@ void AShelfSpawner::RespawnAllProducts()
 		const float MinZ = Origin.Z - BoxExtent.Z;
 		const float FullHeight = BoxExtent.Z * 2.0f;
 
-		for (float HeightFrac : RowHeightFractions)
+		for (int32 RowIdx = 0; RowIdx < SortedHeights.Num(); ++RowIdx)
 		{
-			const float ShelfZ = MinZ + (FullHeight * HeightFrac) + VerticalPadding;
+			const float HeightFrac = SortedHeights[RowIdx];
+			const float BaseShelfZ = MinZ + (FullHeight * HeightFrac);
+
+			// Compute safe vertical trace bounds so we never snap onto the plank above or below
+			const float UpperFrac = (RowIdx + 1 < SortedHeights.Num())
+				? FMath::Lerp(HeightFrac, SortedHeights[RowIdx + 1], 0.55f)
+				: FMath::Max(HeightFrac + 0.15f, 1.05f);
+			const float LowerFrac = (RowIdx - 1 >= 0)
+				? FMath::Lerp(SortedHeights[RowIdx - 1], HeightFrac, 0.45f)
+				: FMath::Max(0.0f, HeightFrac - 0.25f);
+			const float TraceTopZ = MinZ + (FullHeight * UpperFrac);
+			const float TraceBottomZ = MinZ + (FullHeight * LowerFrac);
 
 			for (float DepthFrac : SideDepthFractions)
 			{
@@ -160,7 +191,39 @@ void AShelfSpawner::RespawnAllProducts()
 					FVector SlotPos = Origin;
 					SlotPos += RightAxis * LateralOffset;
 					SlotPos += DepthAxis * DepthOffset;
-					SlotPos.Z = ShelfZ;
+					SlotPos.Z = BaseShelfZ + VerticalPadding;
+
+					// Trace straight down onto the shelf mesh's complex geometry to find the exact plank top
+					if (bSnapToShelfSurface && ShelfMeshes.Num() > 0)
+					{
+						FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(ShelfSnapTrace), true, this);
+						const FVector TraceStart(SlotPos.X, SlotPos.Y, TraceTopZ);
+						const FVector TraceEnd(SlotPos.X, SlotPos.Y, TraceBottomZ);
+
+						bool bFoundPlank = false;
+						float BestPlankZ = -FLT_MAX;
+						for (UStaticMeshComponent* ShelfMesh : ShelfMeshes)
+						{
+							if (!ShelfMesh || !ShelfMesh->GetStaticMesh())
+							{
+								continue;
+							}
+							FHitResult Hit;
+							if (ShelfMesh->LineTraceComponent(Hit, TraceStart, TraceEnd, TraceParams))
+							{
+								if (Hit.ImpactNormal.Z > 0.7f && Hit.ImpactPoint.Z > BestPlankZ)
+								{
+									BestPlankZ = Hit.ImpactPoint.Z;
+									bFoundPlank = true;
+								}
+							}
+						}
+
+						if (bFoundPlank)
+						{
+							SlotPos.Z = BestPlankZ + VerticalPadding;
+						}
+					}
 
 					// Weighted random product selection
 					const float PickValue = FMath::FRandRange(0.0f, TotalWeight);

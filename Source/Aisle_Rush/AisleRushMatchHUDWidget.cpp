@@ -15,6 +15,7 @@ void UAisleRushMatchHUDWidget::NativeConstruct()
 			CachedGameState = GS;
 			GS->OnLeaderboardUpdated.AddUniqueDynamic(this, &UAisleRushMatchHUDWidget::HandleLeaderboardUpdated);
 			GS->OnMatchTimeUpdated.AddUniqueDynamic(this, &UAisleRushMatchHUDWidget::HandleTimeUpdated);
+			GS->OnTargetPriceChanged.AddUniqueDynamic(this, &UAisleRushMatchHUDWidget::HandleTargetPriceChanged);
 			GS->OnMatchPhaseChanged.AddUniqueDynamic(this, &UAisleRushMatchHUDWidget::HandlePhaseChanged);
 			GS->OnMatchFinished.AddUniqueDynamic(this, &UAisleRushMatchHUDWidget::HandleMatchFinished);
 		}
@@ -29,6 +30,7 @@ void UAisleRushMatchHUDWidget::NativeDestruct()
 	{
 		GS->OnLeaderboardUpdated.RemoveDynamic(this, &UAisleRushMatchHUDWidget::HandleLeaderboardUpdated);
 		GS->OnMatchTimeUpdated.RemoveDynamic(this, &UAisleRushMatchHUDWidget::HandleTimeUpdated);
+		GS->OnTargetPriceChanged.RemoveDynamic(this, &UAisleRushMatchHUDWidget::HandleTargetPriceChanged);
 		GS->OnMatchPhaseChanged.RemoveDynamic(this, &UAisleRushMatchHUDWidget::HandlePhaseChanged);
 		GS->OnMatchFinished.RemoveDynamic(this, &UAisleRushMatchHUDWidget::HandleMatchFinished);
 	}
@@ -122,11 +124,39 @@ TArray<FAisleCompetitorScore> UAisleRushMatchHUDWidget::GetSortedLeaderboard() c
 	return {};
 }
 
+float UAisleRushMatchHUDWidget::GetTargetPrice() const
+{
+	if (const AAisle_RushGameState* GS = CachedGameState.Get())
+	{
+		return GS->TargetPrice;
+	}
+	return 0.0f;
+}
+
+int32 UAisleRushMatchHUDWidget::GetWinnerPlayerIndex() const
+{
+	if (const AAisle_RushGameState* GS = CachedGameState.Get())
+	{
+		return GS->WinnerPlayerIndex;
+	}
+	return -1;
+}
+
+bool UAisleRushMatchHUDWidget::DidWinByTargetPrice() const
+{
+	if (const AAisle_RushGameState* GS = CachedGameState.Get())
+	{
+		return GS->bWonByTargetPrice;
+	}
+	return false;
+}
+
 void UAisleRushMatchHUDWidget::RefreshUI()
 {
 	HandleLeaderboardUpdated();
 	if (const AAisle_RushGameState* GS = CachedGameState.Get())
 	{
+		HandleTargetPriceChanged(GS->TargetPrice);
 		HandleTimeUpdated(GS->RemainingTime);
 		HandlePhaseChanged(GS->MatchPhase);
 	}
@@ -140,6 +170,11 @@ void UAisleRushMatchHUDWidget::HandleLeaderboardUpdated()
 void UAisleRushMatchHUDWidget::HandleTimeUpdated(float RemainingTime)
 {
 	OnTimerUpdated(GetFormattedTime(), RemainingTime);
+}
+
+void UAisleRushMatchHUDWidget::HandleTargetPriceChanged(float NewTargetPrice)
+{
+	OnTargetPriceChanged(NewTargetPrice);
 }
 
 void UAisleRushMatchHUDWidget::HandlePhaseChanged(EAisleMatchPhase NewPhase)

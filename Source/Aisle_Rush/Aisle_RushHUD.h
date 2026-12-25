@@ -25,6 +25,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match HUD")
 	bool bShowLeaderboard = false;
 
+	/** Temporary top-center Target Price display (set false once the artist's UMG Widget is wired up) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match HUD")
+	bool bShowTargetPrice = true;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crosshair", meta = (ClampMin = "1.0"))
 	float DotSize = 2.5f;
 
@@ -62,6 +66,8 @@ public:
 	virtual void DrawHUD() override;
 
 private:
+	void DrawTargetPriceBadge(UFont* Font, float CenterX);
+	void DrawFinishBanner(UFont* Font, float CenterX);
 	void DrawMatchLeaderboard(UFont* Font, float CenterX);
 	void DrawFloatingCartPrices(UFont* Font);
 };

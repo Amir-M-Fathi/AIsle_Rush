@@ -42,21 +42,33 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|Spawns")
 	FName SpawnPointTag = FName("SpawnPoint");
 
-	/** If false, the timer does NOT start automatically on BeginPlay (call StartMatch when ready) */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|Timer")
-	bool bAutoStartMatch = false;
+	/** Target cart price ($) required to win immediately at the checkout zone */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|Goal", meta = (ClampMin = "0.0"))
+	float TargetPrice = 1500.0f;
+
+	/** If true, the countdown/match timer starts automatically on BeginPlay */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|Timer")
+	bool bAutoStartMatch = true;
 
 	/** Match duration in seconds */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|Timer", meta = (ClampMin = "10.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|Timer", meta = (ClampMin = "10.0"))
 	float MatchDurationSeconds = 90.0f;
 
 	/** Pre-match countdown duration in seconds */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|Timer", meta = (ClampMin = "0.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|Timer", meta = (ClampMin = "0.0"))
 	float CountdownDurationSeconds = 3.0f;
 
 	/** Respawn shelf products when restarting the match */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match|Timer")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|Timer")
 	bool bRespawnShelvesOnRestart = true;
+
+	/** Updates the target price at runtime and syncs it to GameState/UI */
+	UFUNCTION(BlueprintCallable, Category = "Match|Goal")
+	void SetTargetPrice(float NewTargetPrice);
+
+	/** Checks a cart at the checkout zone; ends the match immediately if its price >= TargetPrice */
+	UFUNCTION(BlueprintCallable, Category = "Match|Goal")
+	bool TryCheckoutCart(AActor* CartActor, AActor* PlayerActor = nullptr);
 
 	/** Starts the match countdown/timer manually */
 	UFUNCTION(BlueprintCallable, Category = "Match")
@@ -103,6 +115,7 @@ private:
 	void EnsurePlayerCart(APlayerController* PC, int32 PlayerIndex, const FString& Label);
 	void SnapActorToFloor(AActor* Actor, AActor* IgnoreActor);
 	void RegisterAllLocalPlayers();
+	int32 ResolvePlayerIndex(const AActor* PlayerActor) const;
 	void UpdateMatchTick();
 	void StartCountdownOrMatch();
 	void EvaluateWinner(AAisle_RushGameState* AisleGS);

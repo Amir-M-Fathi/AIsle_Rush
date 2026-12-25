@@ -261,10 +261,12 @@ void AAisle_RushCharacter::DoCartInteract()
 		return;
 	}
 
-	// Find nearest BP_ShoppingCart (tagged "ShoppingCart") within 230 cm
+	// Find this player's cart using BP_ShoppingCart's InteractTrigger (behind the handles,
+	// matching Keyboard E) or fall back to 230 cm proximity if no InteractTrigger exists.
 	const FVector MyLoc = GetActorLocation();
 	AActor* NearestCart = nullptr;
-	float BestDistSq = 230.0f * 230.0f;
+	float BestDistSq = FLT_MAX;
+	const float MaxFallbackDistSq = 230.0f * 230.0f;
 
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
@@ -283,7 +285,33 @@ void AAisle_RushCharacter::DoCartInteract()
 		{
 			continue;
 		}
+
 		const float DistSq = FVector::DistSquared2D(MyLoc, Candidate->GetActorLocation());
+
+		// Require the player to be inside BP_ShoppingCart's InteractTrigger (on the handles) if present
+		UPrimitiveComponent* InteractTrigger = nullptr;
+		TInlineComponentArray<UPrimitiveComponent*> PrimComps(Candidate);
+		for (UPrimitiveComponent* Comp : PrimComps)
+		{
+			if (Comp && Comp->GetFName() == FName("InteractTrigger"))
+			{
+				InteractTrigger = Comp;
+				break;
+			}
+		}
+
+		if (InteractTrigger)
+		{
+			if (!InteractTrigger->IsOverlappingActor(this))
+			{
+				continue;
+			}
+		}
+		else if (DistSq >= MaxFallbackDistSq)
+		{
+			continue;
+		}
+
 		if (DistSq < BestDistSq)
 		{
 			BestDistSq = DistSq;

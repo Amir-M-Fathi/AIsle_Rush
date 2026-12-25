@@ -171,12 +171,34 @@ bool UGrabComponent::FindGrabbableTarget(const FVector& Start, const FRotator& V
 		}
 	}
 
-	// Pass 2: Generous multi-sphere sweep fallback (picks the first grabbable physics object)
+	// Pass 1b: Object-type line trace targeting PhysicsBody items directly so oversized
+	// shelf simple-collision boxes (e.g. shelf-end / shelf-bags) never block hovering or grabbing.
+	FCollisionObjectQueryParams PhysicsObjectParams;
+	PhysicsObjectParams.AddObjectTypesToQuery(ECC_PhysicsBody);
+	if (World->LineTraceSingleByObjectType(LineHit, Start, End, PhysicsObjectParams, QueryParams))
+	{
+		if (IsGrabbableComponent(LineHit.GetComponent(), LineHit.GetActor()))
+		{
+			OutHit = LineHit;
+			if (bAllowDebugDraw && bDrawDebug)
+			{
+				DrawDebugLine(World, Start, LineHit.ImpactPoint, FColor::Green, false, 1.5f, 0, 1.5f);
+				DrawDebugSphere(World, LineHit.ImpactPoint, 6.0f, 10, FColor::Green, false, 1.5f);
+			}
+			return true;
+		}
+	}
+
+	// Pass 2: Generous multi-sphere sweep fallback (object-type first so shelves never block the sweep)
 	const float SweepRadius = FMath::Clamp(GrabRadius, 4.0f, 18.0f);
 	const FCollisionShape Sphere = FCollisionShape::MakeSphere(SweepRadius);
 	TArray<FHitResult> MultiHits;
 
-	World->SweepMultiByChannel(MultiHits, Start, End, FQuat::Identity, TraceChannel, Sphere, QueryParams);
+	World->SweepMultiByObjectType(MultiHits, Start, End, FQuat::Identity, PhysicsObjectParams, Sphere, QueryParams);
+	if (MultiHits.Num() == 0)
+	{
+		World->SweepMultiByChannel(MultiHits, Start, End, FQuat::Identity, TraceChannel, Sphere, QueryParams);
+	}
 	if (MultiHits.Num() == 0 && TraceChannel != ECC_Visibility)
 	{
 		World->SweepMultiByChannel(MultiHits, Start, End, FQuat::Identity, ECC_Visibility, Sphere, QueryParams);

@@ -37,6 +37,7 @@ struct AISLE_RUSH_API FAisleCompetitorScore
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMatchPhaseChanged, EAisleMatchPhase, NewPhase);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMatchTimeUpdated, float, RemainingTime);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnTargetPriceChanged, float, NewTargetPrice);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnMatchFinished, FString, WinnerName, float, WinnerPrice, bool, bIsDraw);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnLeaderboardUpdated);
 
@@ -61,17 +62,29 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Match")
 	float CountdownTime = 3.0f;
 
+	/** Target cart price required to win immediately at the checkout zone */
+	UPROPERTY(BlueprintReadOnly, Category = "Match|Goal")
+	float TargetPrice = 1500.0f;
+
 	UPROPERTY(BlueprintReadOnly, Category = "Match|Result")
 	FString WinnerName;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Match|Result")
 	float WinnerPrice = 0.0f;
 
+	/** 0 = Player 1, 1 = Player 2, -1 = none/draw */
+	UPROPERTY(BlueprintReadOnly, Category = "Match|Result")
+	int32 WinnerPlayerIndex = -1;
+
 	UPROPERTY(BlueprintReadOnly, Category = "Match|Result")
 	bool bWinnerIsPlayer = false;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Match|Result")
 	bool bIsDraw = false;
+
+	/** True if the winner reached TargetPrice at the checkout zone before the timer hit 0:00 */
+	UPROPERTY(BlueprintReadOnly, Category = "Match|Result")
+	bool bWonByTargetPrice = false;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Match|Score")
 	TArray<FAisleCompetitorScore> Competitors;
@@ -81,6 +94,9 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "Match|Events")
 	FOnMatchTimeUpdated OnMatchTimeUpdated;
+
+	UPROPERTY(BlueprintAssignable, Category = "Match|Events")
+	FOnTargetPriceChanged OnTargetPriceChanged;
 
 	UPROPERTY(BlueprintAssignable, Category = "Match|Events")
 	FOnMatchFinished OnMatchFinished;
@@ -110,6 +126,7 @@ public:
 	void SetMatchPhase(EAisleMatchPhase NewPhase);
 	void SetRemainingTime(float NewTime);
 	void SetCountdownTime(float NewTime);
-	void SetWinnerResult(const FString& InWinnerName, float InWinnerPrice, bool bInWinnerIsPlayer, bool bInIsDraw);
+	void SetTargetPrice(float NewTargetPrice);
+	void SetWinnerResult(const FString& InWinnerName, float InWinnerPrice, bool bInWinnerIsPlayer, bool bInIsDraw, int32 InWinnerPlayerIndex = -1, bool bInWonByTargetPrice = false);
 	void ClearWinnerResult();
 };

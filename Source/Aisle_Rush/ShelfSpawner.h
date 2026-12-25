@@ -53,9 +53,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shelf Spawner|Layout")
 	TArray<float> SideDepthFractions;
 
-	/** Vertical clearance added above each shelf height fraction (in world units) */
+	/** Vertical clearance added above each shelf surface (in cm) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shelf Spawner|Layout")
-	float VerticalPadding = 2.0f;
+	float VerticalPadding = 0.5f;
+
+	/** Traces downward onto each shelf plank so products sit flush instead of floating or sinking */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shelf Spawner|Layout")
+	bool bSnapToShelfSurface = true;
 
 	/** If true, spawned products stay still on shelves until grabbed (prevents physics popping/falling) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shelf Spawner")

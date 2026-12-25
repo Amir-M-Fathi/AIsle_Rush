@@ -30,9 +30,22 @@ public:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Match UI|Events")
 	void OnPhaseChanged(EAisleMatchPhase NewPhase);
 
+	/** Called whenever the match target price changes */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Match UI|Events")
+	void OnTargetPriceChanged(float NewTargetPrice);
+
 	/** Called when the match finishes with the winner info */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Match UI|Events")
 	void OnMatchEnded(const FString& WinnerName, float WinnerPrice, bool bIsDraw);
+
+	UFUNCTION(BlueprintPure, Category = "Match UI|Data")
+	float GetTargetPrice() const;
+
+	UFUNCTION(BlueprintPure, Category = "Match UI|Data")
+	int32 GetWinnerPlayerIndex() const;
+
+	UFUNCTION(BlueprintPure, Category = "Match UI|Data")
+	bool DidWinByTargetPrice() const;
 
 	UFUNCTION(BlueprintPure, Category = "Match UI|Data")
 	float GetPlayer1Price() const;
@@ -69,6 +82,9 @@ private:
 
 	UFUNCTION()
 	void HandleTimeUpdated(float RemainingTime);
+
+	UFUNCTION()
+	void HandleTargetPriceChanged(float NewTargetPrice);
 
 	UFUNCTION()
 	void HandlePhaseChanged(EAisleMatchPhase NewPhase);

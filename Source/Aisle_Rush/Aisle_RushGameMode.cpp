@@ -50,6 +50,7 @@ void AAisle_RushGameMode::BeginPlay()
 
 	if (AAisle_RushGameState* AisleGS = GetGameState<AAisle_RushGameState>())
 	{
+		AisleGS->SetTargetPrice(TargetPrice);
 		AisleGS->SetRemainingTime(MatchDurationSeconds);
 		AisleGS->SetMatchPhase(bAutoStartMatch ? EAisleMatchPhase::Countdown : EAisleMatchPhase::InProgress);
 	}
@@ -314,12 +315,93 @@ void AAisle_RushGameMode::RegisterAllLocalPlayers()
 		{
 			if (APawn* Pawn = PC->GetPawn())
 			{
-				const FString Name = (PlayerIdx == 0) ? TEXT("Player 1 (KB/M)") : TEXT("Player 2 (Pad)");
-				AisleGS->RegisterCompetitor(Pawn, Name, PlayerIdx == 0);
+				const FName PlayerTag = (PlayerIdx == 0) ? FName("Player1") : FName("Player2");
+				Pawn->Tags.AddUnique(PlayerTag);
+
+				const FString Name = FString::Printf(TEXT("Player %d"), PlayerIdx + 1);
+				AisleGS->RegisterCompetitor(Pawn, Name, true);
 				EnsurePlayerCart(PC, PlayerIdx, Name);
 			}
 		}
 	}
+}
+
+int32 AAisle_RushGameMode::ResolvePlayerIndex(const AActor* PlayerActor) const
+{
+	if (!PlayerActor)
+	{
+		return -1;
+	}
+
+	if (PlayerActor->ActorHasTag(FName("Player1")))
+	{
+		return 0;
+	}
+	if (PlayerActor->ActorHasTag(FName("Player2")))
+	{
+		return 1;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		for (int32 PlayerIdx = 0; PlayerIdx < 2; ++PlayerIdx)
+		{
+			if (UGameplayStatics::GetPlayerPawn(World, PlayerIdx) == PlayerActor)
+			{
+				return PlayerIdx;
+			}
+		}
+	}
+
+	return -1;
+}
+
+void AAisle_RushGameMode::SetTargetPrice(float NewTargetPrice)
+{
+	TargetPrice = FMath::Max(0.0f, NewTargetPrice);
+	if (AAisle_RushGameState* AisleGS = GetGameState<AAisle_RushGameState>())
+	{
+		AisleGS->SetTargetPrice(TargetPrice);
+	}
+}
+
+bool AAisle_RushGameMode::TryCheckoutCart(AActor* CartActor, AActor* PlayerActor)
+{
+	AAisle_RushGameState* AisleGS = GetGameState<AAisle_RushGameState>();
+	if (!CartActor || !AisleGS || AisleGS->MatchPhase != EAisleMatchPhase::InProgress)
+	{
+		return false;
+	}
+
+	UCartScoreTrackerComponent* Tracker = CartActor->FindComponentByClass<UCartScoreTrackerComponent>();
+	if (!Tracker)
+	{
+		return false;
+	}
+
+	// Ensure the cart's score is completely up-to-date right before checking out
+	Tracker->RefreshCartScore();
+
+	AActor* OwnerActor = PlayerActor ? PlayerActor : Tracker->OwnerPlayer.Get();
+	if (!OwnerActor || Tracker->OwnerPlayer.Get() != OwnerActor)
+	{
+		return false;
+	}
+
+	if (Tracker->CurrentTotalPrice + KINDA_SMALL_NUMBER < TargetPrice)
+	{
+		return false;
+	}
+
+	const int32 WinnerIdx = ResolvePlayerIndex(OwnerActor);
+	const FString WinnerName = (WinnerIdx >= 0)
+		? FString::Printf(TEXT("Player %d"), WinnerIdx + 1)
+		: Tracker->OwnerDisplayName;
+
+	AisleGS->SetCompetitorScore(OwnerActor, Tracker->CurrentTotalPrice, Tracker->CurrentItemCount);
+	AisleGS->SetWinnerResult(WinnerName, Tracker->CurrentTotalPrice, true, false, WinnerIdx, true);
+	AisleGS->SetMatchPhase(EAisleMatchPhase::Finished);
+	return true;
 }
 
 void AAisle_RushGameMode::StartMatch()
@@ -338,6 +420,7 @@ void AAisle_RushGameMode::StartCountdownOrMatch()
 
 	AisleGS->ClearWinnerResult();
 	AisleGS->ResetAllScores();
+	AisleGS->SetTargetPrice(TargetPrice);
 
 	InternalMatchRemaining = MatchDurationSeconds;
 	AisleGS->SetRemainingTime(InternalMatchRemaining);
@@ -381,54 +464,22 @@ void AAisle_RushGameMode::FinishMatch()
 
 void AAisle_RushGameMode::EvaluateWinner(AAisle_RushGameState* AisleGS)
 {
-	// If a blue CheckoutZone exists in the level, only carts inside it count their TotalPrice at 0:00!
-	if (UWorld* World = GetWorld())
-	{
-		TArray<AAisleCheckoutZone*> Zones;
-		for (TActorIterator<AAisleCheckoutZone> It(World); It; ++It)
-		{
-			Zones.Add(*It);
-		}
-
-		if (Zones.Num() > 0)
-		{
-			for (int32 PlayerIdx = 0; PlayerIdx < 2; ++PlayerIdx)
-			{
-				if (APawn* Pawn = UGameplayStatics::GetPlayerPawn(World, PlayerIdx))
-				{
-					bool bCartInAnyZone = false;
-					for (const AAisleCheckoutZone* Zone : Zones)
-					{
-						if (Zone && Zone->IsPlayerCartInsideZone(Pawn))
-						{
-							bCartInAnyZone = true;
-							break;
-						}
-					}
-
-					if (!bCartInAnyZone)
-					{
-						AisleGS->SetCompetitorScore(Pawn, 0.0f, 0);
-					}
-				}
-			}
-		}
-	}
-
+	// When the timer hits 0:00, whoever has the highest total price in their cart wins.
 	TArray<FAisleCompetitorScore> Ranked = AisleGS->GetLeaderboardSorted();
 	if (Ranked.Num() == 0)
 	{
-		AisleGS->SetWinnerResult(TEXT("No Winner"), 0.0f, false, true);
+		AisleGS->SetWinnerResult(TEXT("No Winner"), 0.0f, false, true, -1, false);
 		return;
 	}
 
 	if (Ranked.Num() >= 2 && FMath::IsNearlyEqual(Ranked[0].TotalPrice, Ranked[1].TotalPrice))
 	{
-		AisleGS->SetWinnerResult(TEXT("DRAW"), Ranked[0].TotalPrice, false, true);
+		AisleGS->SetWinnerResult(TEXT("DRAW"), Ranked[0].TotalPrice, false, true, -1, false);
 		return;
 	}
 
-	AisleGS->SetWinnerResult(Ranked[0].CompetitorName, Ranked[0].TotalPrice, Ranked[0].bIsPlayer, false);
+	const int32 WinnerIdx = ResolvePlayerIndex(Ranked[0].ActorRef.Get());
+	AisleGS->SetWinnerResult(Ranked[0].CompetitorName, Ranked[0].TotalPrice, Ranked[0].bIsPlayer, false, WinnerIdx, false);
 }
 
 void AAisle_RushGameMode::UpdateMatchTick()
