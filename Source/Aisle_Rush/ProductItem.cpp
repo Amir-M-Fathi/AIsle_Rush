@@ -147,8 +147,9 @@ void AProductItem::HandleProductHit(UPrimitiveComponent* HitComp, AActor* OtherA
 	}
 
 	LastEffectTime = CurrentTime;
-	ClearThrownState();
+	bWasThrown = false;
 	OnProductHitPlayer(HitCharacter, ImpulseMagnitude);
+	ClearThrownState();
 }
 
 void AProductItem::OnProductHitPlayer_Implementation(AActor* HitPlayer, float ImpulseMagnitude)
@@ -163,9 +164,11 @@ void AProductItem::OnProductHitPlayer_Implementation(AActor* HitPlayer, float Im
 	{
 	case EProductEffectType::Stun:
 		{
-			// Longer right-click charge = longer stun (1.0x at 0% up to 2.5x at 100% charge)
-			const float ChargeMultiplier = FMath::Lerp(1.0f, 2.5f, ThrownChargeRatio);
-			HitCharacter->ApplyStun(ProductData.EffectDuration * ChargeMultiplier);
+			// Longer right-click charge = longer stun, scaled by DataTable multiplier and capped at MaxStunDuration
+			const float ChargeMultiplier = FMath::Lerp(1.0f, FMath::Max(1.0f, ProductData.MaxChargeDurationMultiplier), ThrownChargeRatio);
+			const float RawDuration = ProductData.EffectDuration * ChargeMultiplier;
+			const float FinalDuration = FMath::Min(RawDuration, FMath::Max(0.1f, ProductData.MaxStunDuration));
+			HitCharacter->ApplyStun(FinalDuration);
 			Destroy();
 		}
 		break;

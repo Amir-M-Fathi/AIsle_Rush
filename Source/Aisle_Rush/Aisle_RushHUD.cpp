@@ -114,7 +114,7 @@ void AAisle_RushHUD::DrawHUD()
 
 	if (bIsLookingAtGrabbable && !ProductName.IsEmpty() && Font)
 	{
-		const FString TextStr = (HoveredPrice >= 0.0f)
+		const FString TextStr = (HoveredPrice > 0.0f)
 			? FString::Printf(TEXT("%s  ($%.2f)"), *ProductName.ToString(), HoveredPrice)
 			: ProductName.ToString();
 		float TextWidth = 0.0f;

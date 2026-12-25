@@ -92,6 +92,14 @@ struct AISLE_RUSH_API FProductData : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product|Ability", meta = (ClampMin = "0.1"))
 	float EffectDuration = 1.0f;
 
+	/** Multiplier applied to EffectDuration at 100% throw charge (1.0 = no scaling, 3.0 = 3x at full charge) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product|Ability", meta = (ClampMin = "1.0"))
+	float MaxChargeDurationMultiplier = 3.0f;
+
+	/** Maximum allowed stun duration in seconds after throw-charge scaling */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product|Ability", meta = (ClampMin = "0.1"))
+	float MaxStunDuration = 3.0f;
+
 	/** Launch strength for Knockback effect */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product|Ability", meta = (ClampMin = "0.0"))
 	float EffectStrength = 1.5f;
