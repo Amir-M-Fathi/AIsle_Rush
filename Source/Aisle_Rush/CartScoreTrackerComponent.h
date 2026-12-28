@@ -87,6 +87,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cart|Snap")
 	void MoveCapturedItemsAfterSnap();
 
+	// Non-owning view of the latest scoring scan, including removals.
+	const TArray<TWeakObjectPtr<class AProductItem>>& GetReceiptItems() const { return AttachedCartItems; }
+
 protected:
 	virtual void BeginPlay() override;
 

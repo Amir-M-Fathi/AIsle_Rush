@@ -6,6 +6,7 @@
 #include "CartScoreTrackerComponent.h"
 #include "GrabComponent.h"
 #include "ProductItem.h"
+#include "Components/PrimitiveComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
@@ -13,6 +14,109 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
+
+namespace AisleTicket
+{
+	const FLinearColor Ink = FLinearColor::FromSRGBColor(FColor(21, 20, 22));
+	const FLinearColor Paper = FLinearColor::FromSRGBColor(FColor(255, 248, 226));
+	const FLinearColor Gold = FLinearColor::FromSRGBColor(FColor(255, 199, 22));
+	const FLinearColor Red = FLinearColor::FromSRGBColor(FColor(213, 12, 39));
+	const FLinearColor Muted = FLinearColor::FromSRGBColor(FColor(199, 192, 176));
+	const FLinearColor Shadow(0.f, 0.f, 0.f, 0.38f);
+
+	float Unit(float W, float H)
+	{
+		return FMath::Min(FMath::Min(W / 336.f, H / 320.f), FMath::Clamp(H / 640.f, 0.84f, 1.55f));
+	}
+
+	void Label(AHUD& HUD, UFont* Font, const FString& Text, FLinearColor Color,
+		float X, float Y, float W, float H)
+	{
+		float TW = 0.f, TH = 0.f;
+		HUD.GetTextSize(Text, TW, TH, Font, 1.f);
+		if (TW <= 0.f || TH <= 0.f) return;
+		const float Scale = FMath::Min(W / TW, H / TH);
+		const float Left = X + (W - TW * Scale) * .5f;
+		const float Top = Y + (H - TH * Scale) * .5f;
+		HUD.DrawText(Text, Color, Left, Top, Font, Scale, false);
+		if (H >= 14.f) HUD.DrawText(Text, Color, Left+H*.035f, Top, Font, Scale, false);
+	}
+
+	void Triangle(TArray<FCanvasUVTri>& Tris, FVector2D A, FVector2D B, FVector2D C, FLinearColor Tint)
+	{
+		FCanvasUVTri T{};
+		T.V0_Pos = A; T.V1_Pos = B; T.V2_Pos = C;
+		T.V0_UV = T.V1_UV = T.V2_UV = FVector2D::ZeroVector;
+		T.V0_Color = T.V1_Color = T.V2_Color = Tint;
+		Tris.Add(T);
+	}
+
+	void Tag(UCanvas* Surface, float X, float Y, float W, float H, FLinearColor Tint, bool Point = false)
+	{
+		const float D = H * .2f;
+		const FVector2D A(X+D,Y), B(X+W,Y), C(X+W-D,Y+H), E(X,Y+H);
+		TArray<FCanvasUVTri> Tris;
+		Tris.Reserve(3);
+		Triangle(Tris,A,B,C,Tint);
+		Triangle(Tris,A,C,E,Tint);
+		if (Point) Triangle(Tris,A,E,FVector2D(X-H*.32f,Y+H*.5f),Tint);
+		Surface->K2_DrawTriangle(nullptr,Tris);
+	}
+
+	FString ProductKey(const AProductItem* Item)
+	{
+		const FProductData& Data = Item->ProductData;
+		return Data.ProductId.IsNone() ? Data.DisplayName.ToString().ToUpper() : Data.ProductId.ToString();
+	}
+
+	void DrawSlots(AHUD& HUD, UCanvas* Surface, UFont* Font, const AAisle_RushCharacter& Player,
+		float Center, float Top, float S)
+	{
+		const UGrabComponent* Grab = Player.GetGrabComponent();
+		const UPrimitiveComponent* Held = Grab ? Grab->GetGrabbedComponent() : nullptr;
+		const AActor* InHand = IsValid(Held) ? Held->GetOwner() : nullptr;
+
+		for (int32 I = 0; I < 2; ++I)
+		{
+			const bool Active = Player.GetActiveInventorySlot() == I && IsValid(InHand);
+			const AActor* Item = Active ? InHand : Player.GetInventorySlotItem(I);
+			const AProductItem* Product = Cast<AProductItem>(Item);
+			UTexture2D* Icon = Product ? Product->ProductData.Icon : nullptr;
+			const FLinearColor Accent = Active ? Red : (Item ? Gold : Muted);
+			const float X = Center + (I == 0 ? -155.f : 5.f) * S;
+			auto Box = [&](FLinearColor Tint, float DX, float DY, float W, float H)
+			{
+				Tag(Surface, X + DX*S, Top + DY*S, W*S, H*S, Tint);
+			};
+			Box(Shadow, 2, 4, 150, 66);
+			Box(Accent, 0, 0, 150, 66);
+			Box(Ink, 2, 2, 146, 62);
+			Box(Accent, 9, 0, 22, 22);
+			Label(HUD, Font, I == 0 ? TEXT("1") : TEXT("2"), Active ? Paper : Ink, X+9*S, Top + 3*S, 22*S, 16*S);
+
+			const bool HasIcon = IsValid(Icon);
+			if (HasIcon)
+			{
+				HUD.DrawTexture(Icon, X + 29*S, Top + 7*S, 52*S, 52*S, 0.f, 0.f, 1.f, 1.f,
+					FLinearColor::White, BLEND_Translucent);
+			}
+			FString Name;
+			if (Product && Product->ProductData.EffectType == EProductEffectType::Shield) Name = TEXT("SHIELD");
+			else if (Product && Product->ProductData.EffectType == EProductEffectType::Stun) Name = TEXT("STUN");
+			else if (Item) Name = Active ? (Product ? Product->GetDisplayName().ToString().ToUpper() : TEXT("ITEM"))
+				: Player.GetInventorySlotName(I).ToString().ToUpper();
+			if (Name.IsEmpty()) Name = Item ? TEXT("ITEM") : TEXT("EMPTY");
+
+			const float Left = X + (HasIcon ? 81.f : 24.f)*S;
+			const float Width = (HasIcon ? 57.f : 110.f)*S;
+			Label(HUD, Font, Name, Item ? Paper : Muted, Left, Top + (Item ? 14.f : 26.f)*S, Width, 16*S);
+			if (Item)
+			{
+				Label(HUD, Font, Active ? TEXT("IN HAND") : TEXT("READY"), Active ? Gold : Accent, Left, Top + 37*S, Width, 12*S);
+			}
+		}
+	}
+}
 
 AAisle_RushHUD::AAisle_RushHUD()
 {
@@ -29,7 +133,7 @@ void AAisle_RushHUD::DrawHUD()
 
 	const float CenterX = Canvas->ClipX * 0.5f;
 	const float CenterY = Canvas->ClipY * 0.5f;
-	UFont* Font = GEngine ? GEngine->GetLargeFont() : nullptr;
+	UFont* Font = ReceiptFont ? ReceiptFont.Get() : (GEngine ? GEngine->GetLargeFont() : nullptr);
 
 	if (bShowCartPrices && Font)
 	{
@@ -87,8 +191,8 @@ void AAisle_RushHUD::DrawHUD()
 		? FMath::Lerp(DotSize, HoverDotSize + 2.5f, ChargeRatio)
 		: (bIsLookingAtGrabbable ? HoverDotSize : DotSize);
 	const FLinearColor ChargeColor = FMath::Lerp(
-		FLinearColor(1.0f, 0.9f, 0.2f, 1.0f),
-		FLinearColor(1.0f, 0.12f, 0.1f, 1.0f),
+		AisleTicket::Gold,
+		AisleTicket::Red,
 		ChargeRatio
 	);
 	const FLinearColor DotColor = bIsChargingThrow
@@ -109,7 +213,7 @@ void AAisle_RushHUD::DrawHUD()
 		const float BarX = CenterX - (BarW * 0.5f);
 		const float BarY = CenterY + 18.0f;
 
-		DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.72f), BarX - 2.0f, BarY - 2.0f, BarW + 4.0f, BarH + 4.0f);
+		DrawRect(AisleTicket::Ink, BarX - 2.0f, BarY - 2.0f, BarW + 4.0f, BarH + 4.0f);
 		DrawRect(ChargeColor, BarX, BarY, BarW * ChargeRatio, BarH);
 
 		if (Font && ChargeRatio >= 0.98f)
@@ -121,21 +225,22 @@ void AAisle_RushHUD::DrawHUD()
 		}
 	}
 
-	if (bIsLookingAtGrabbable && !ProductName.IsEmpty() && Font)
+	if (bIsLookingAtGrabbable && !bIsChargingThrow && !ProductName.IsEmpty() && Font)
 	{
 		const FString TextStr = (HoveredPrice > 0.0f)
 			? FString::Printf(TEXT("%s  ($%.2f)"), *ProductName.ToString(), HoveredPrice)
 			: ProductName.ToString();
-		float TextWidth = 0.0f;
-		float TextHeight = 0.0f;
-		GetTextSize(TextStr, TextWidth, TextHeight, Font, NameScale);
-
-		const float DrawX = CenterX - (TextWidth * 0.5f);
-		const float DrawY = CenterY + NameYOffset;
-
-		// Dark shadow for crisp readability
-		DrawText(TextStr, FLinearColor(0.0f, 0.0f, 0.0f, 0.8f), DrawX + 1.5f, DrawY + 1.5f, Font, NameScale, false);
-		DrawText(TextStr, FLinearColor::White, DrawX, DrawY, Font, NameScale, false);
+		const float Fit = AisleTicket::Unit(Canvas->ClipX, Canvas->ClipY);
+		const float Base = CenterY + 36.f*Fit;
+		const bool ShowKey = !GrabHintKey.IsEmpty();
+		AisleTicket::Tag(Canvas, CenterX-132*Fit, Base, 264*Fit, 38*Fit, FLinearColor(0.008f,0.008f,0.008f,.88f));
+		if (ShowKey)
+		{
+			AisleTicket::Tag(Canvas,CenterX-118*Fit,Base+5*Fit,32*Fit,28*Fit,AisleTicket::Paper);
+			AisleTicket::Label(*this,Font,GrabHintKey,AisleTicket::Ink,CenterX-114*Fit,Base+9*Fit,24*Fit,20*Fit);
+		}
+		AisleTicket::Label(*this,Font,FString(TEXT("GRAB ")) + TextStr.ToUpper(),AisleTicket::Paper,
+			CenterX-(ShowKey ? 79.f : 116.f)*Fit,Base+8*Fit,(ShowKey ? 194.f : 232.f)*Fit,22*Fit);
 	}
 
 	// Draw live countdown timers for active status effects (Shield, Stun)
@@ -165,8 +270,10 @@ void AAisle_RushHUD::DrawHUD()
 					Badges.Add({ FString::Printf(TEXT("STUNNED  %.1fs"), StunTime), FLinearColor(1.0f, 0.25f, 0.25f, 1.0f) });
 				}
 
-				float DrawY = Canvas->ClipY - 110.0f;
-				const float BadgeScale = 1.25f;
+				const float HudScale = AisleTicket::Unit(Canvas->ClipX, Canvas->ClipY);
+				const float SlotTop = Canvas->ClipY - 86.f * HudScale;
+				float DrawY = SlotTop - 10.f * HudScale;
+				const float BadgeScale = .8f * HudScale;
 				const float PadX = 14.0f;
 				const float PadY = 6.0f;
 
@@ -181,61 +288,13 @@ void AAisle_RushHUD::DrawHUD()
 					const float BoxX = CenterX - BoxW * 0.5f;
 					const float BoxY = DrawY - BoxH;
 
-					DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.65f), BoxX, BoxY, BoxW, BoxH);
+					DrawRect(AisleTicket::Ink, BoxX, BoxY, BoxW, BoxH);
 					DrawText(Badge.Label, Badge.Color, BoxX + PadX, BoxY + PadY, Font, BadgeScale, false);
 
 					DrawY -= (BoxH + 8.0f);
 				}
 
-				// Draw 2-slot Minecraft-style hotbar at bottom center (keys 1 and 2)
-				constexpr float SlotW = 150.0f;
-				constexpr float SlotH = 64.0f;
-				constexpr float SlotGap = 12.0f;
-				const float TotalW = (SlotW * 2.0f) + SlotGap;
-				const float StartX = CenterX - (TotalW * 0.5f);
-				const float HotbarY = Canvas->ClipY - SlotH - 24.0f;
-
-				for (int32 SlotIdx = 0; SlotIdx < 2; ++SlotIdx)
-				{
-					const float SlotX = StartX + SlotIdx * (SlotW + SlotGap);
-					const bool bIsActive = (Character->GetActiveInventorySlot() == SlotIdx);
-					const bool bHasItem = (Character->GetInventorySlotItem(SlotIdx) != nullptr);
-					const FLinearColor BorderColor = bIsActive
-						? FLinearColor(1.0f, 0.85f, 0.2f, 1.0f)
-						: (bHasItem ? FLinearColor(0.35f, 0.95f, 0.55f, 0.95f) : FLinearColor(0.75f, 0.75f, 0.75f, 0.55f));
-
-					// Outer border + dark inner box
-					DrawRect(BorderColor, SlotX - 2.0f, HotbarY - 2.0f, SlotW + 4.0f, SlotH + 4.0f);
-					DrawRect(FLinearColor(0.05f, 0.05f, 0.08f, 0.78f), SlotX, HotbarY, SlotW, SlotH);
-
-					// Key label ("1" or "2")
-					const FString KeyLabel = FString::Printf(TEXT("%d"), SlotIdx + 1);
-					DrawText(KeyLabel, FLinearColor(1.0f, 1.0f, 1.0f, 0.85f), SlotX + 8.0f, HotbarY + 5.0f, Font, 0.95f, false);
-
-					// Show product icon texture if assigned; otherwise fall back to item name
-					UTexture2D* SlotIcon = Character->GetInventorySlotIcon(SlotIdx);
-					if (SlotIcon && bHasItem && !bIsActive)
-					{
-						constexpr float IconSize = 48.0f;
-						const float IconX = SlotX + (SlotW - IconSize) * 0.5f;
-						const float IconY = HotbarY + (SlotH - IconSize) * 0.5f;
-						DrawTextureSimple(SlotIcon, IconX, IconY, IconSize / FMath::Max(1.0f, (float)SlotIcon->GetSizeX()), false);
-					}
-					else
-					{
-						const FString ItemLabel = bIsActive
-							? TEXT("In Hand")
-							: (bHasItem ? Character->GetInventorySlotName(SlotIdx).ToString() : TEXT("Empty"));
-						const FLinearColor ItemColor = bIsActive
-							? FLinearColor(1.0f, 0.85f, 0.2f, 1.0f)
-							: (bHasItem ? FLinearColor::White : FLinearColor(1.0f, 1.0f, 1.0f, 0.35f));
-
-						float IW = 0.0f;
-						float IH = 0.0f;
-						GetTextSize(ItemLabel, IW, IH, Font, 0.95f);
-						DrawText(ItemLabel, ItemColor, SlotX + (SlotW - IW) * 0.5f, HotbarY + (SlotH - IH) * 0.5f + 6.0f, Font, 0.95f, false);
-					}
-				}
+				AisleTicket::DrawSlots(*this, Canvas, Font, *Character, CenterX, SlotTop, HudScale);
 			}
 		}
 	}
@@ -250,44 +309,158 @@ void AAisle_RushHUD::DrawTargetPriceBadge(UFont* Font, float CenterX)
 		return;
 	}
 
-	const FString TargetText = FString::Printf(TEXT("TARGET: $%.0f"), GS->TargetPrice);
 	FString TimerText;
-	FLinearColor TimerColor = FLinearColor::White;
 	switch (GS->MatchPhase)
 	{
 	case EAisleMatchPhase::Countdown:
 		TimerText = FString::Printf(TEXT("START IN %d"), FMath::CeilToInt(GS->CountdownTime));
-		TimerColor = FLinearColor(1.0f, 0.85f, 0.2f, 1.0f);
 		break;
 	case EAisleMatchPhase::InProgress:
 		TimerText = GS->GetFormattedRemainingTime();
-		TimerColor = (GS->RemainingTime <= 15.0f) ? FLinearColor(1.0f, 0.35f, 0.35f, 1.0f) : FLinearColor::White;
 		break;
 	case EAisleMatchPhase::Finished:
 		TimerText = GS->bWonByTargetPrice ? GS->GetFormattedRemainingTime() : TEXT("00:00");
-		TimerColor = FLinearColor(1.0f, 0.85f, 0.2f, 1.0f);
 		break;
 	}
 
-	const float TextScale = 1.25f;
-	const float Gap = 20.0f;
-	const float PadX = 16.0f;
-	const float PadY = 6.0f;
+	using namespace AisleTicket;
+	const float W = Canvas->ClipX;
+	const float H = Canvas->ClipY;
+	const float S = FMath::Min(W / 760.f, H / 580.f);
+	if (S <= 0.f) return;
+	const APlayerController* OwnerPC = GetOwningPlayerController();
+	const APawn* Me = OwnerPC ? OwnerPC->GetPawn() : nullptr;
+	float Mine = 0.f, Rival = 0.f;
+	bool HasRival = false;
+	for (const FAisleCompetitorScore& Entry : GS->Competitors)
+	{
+		if (!Entry.ActorRef.IsValid()) continue;
+		if (Entry.ActorRef.Get() == Me) Mine = Entry.TotalPrice;
+		else if (Entry.bIsPlayer)
+		{
+			HasRival = true;
+			Rival = FMath::Max(Rival, Entry.TotalPrice);
+		}
+	}
+	const float Now = World->GetTimeSeconds();
+	if (!ReceiptCart.IsValid() || ReceiptCart->OwnerPlayer.Get() != Me)
+	{
+		ReceiptCart.Reset();
+		if (Me && Now >= NextCartSearch)
+		{
+			NextCartSearch = Now + .5f;
+			for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+			{
+				UCartScoreTrackerComponent* Found = It->FindComponentByClass<UCartScoreTrackerComponent>();
+				if (Found && Found->OwnerPlayer.Get() == Me) { ReceiptCart = Found; break; }
+			}
+		}
+	}
+	if (ReceiptCart.IsValid()) Mine = ReceiptCart->CurrentTotalPrice;
 
-	float TargetW = 0.0f, TargetH = 0.0f;
-	GetTextSize(TargetText, TargetW, TargetH, Font, TextScale);
-	float TimerW = 0.0f, TimerH = 0.0f;
-	GetTextSize(TimerText, TimerW, TimerH, Font, TextScale);
-
-	const float BoxW = TargetW + Gap + TimerW + PadX * 2.0f;
-	const float BoxH = FMath::Max(TargetH, TimerH) + PadY * 2.0f;
-	const float BoxX = CenterX - BoxW * 0.5f;
-	const float BoxY = 14.0f;
-
-	DrawRect(FLinearColor(0.03f, 0.05f, 0.08f, 0.80f), BoxX, BoxY, BoxW, BoxH);
-	DrawRect(FLinearColor(1.0f, 0.85f, 0.2f, 1.0f), BoxX, BoxY, BoxW, 2.5f);
-	DrawText(TargetText, FLinearColor(1.0f, 0.90f, 0.35f, 1.0f), BoxX + PadX, BoxY + PadY, Font, TextScale, false);
-	DrawText(TimerText, TimerColor, BoxX + PadX + TargetW + Gap, BoxY + PadY, Font, TextScale, false);
+	// Select up to five distinct shelf products. The checklist is informational only.
+	if (!bReceiptLocked && Now >= NextListSearch)
+	{
+		NextListSearch = Now + 1.f;
+		TMap<FString, AProductItem*> Products;
+		for (TActorIterator<AProductItem> It(GetWorld()); It; ++It)
+		{
+			AProductItem* P = *It;
+			if (!IsValid(P) || P->IsHidden() || P->GetPrice() <= 0.f) continue;
+			const FString Key = ProductKey(P);
+			if (!Key.IsEmpty()) Products.Add(Key,P);
+		}
+		if (Products.Num())
+		{
+			ReceiptKeys.Reset(); ReceiptNames.Reset(); ReceiptIcons.Reset();
+			Products.GetKeys(ReceiptKeys);
+			ReceiptKeys.Sort();
+			if (ReceiptKeys.Num() > 5) ReceiptKeys.SetNum(5);
+			for (const FString& Key : ReceiptKeys)
+			{
+				const AProductItem* P = Products.FindChecked(Key);
+				FString Title = P->GetDisplayName().ToString();
+				ReceiptNames.Add(Title.IsEmpty() ? Key : Title);
+				ReceiptIcons.Add(P->ProductData.Icon);
+			}
+			bReceiptLocked = GS->MatchPhase != EAisleMatchPhase::Countdown;
+		}
+	}
+	TSet<FString> Collected;
+	if (ReceiptCart.IsValid())
+	{
+		for (const auto& Ref : ReceiptCart->GetReceiptItems())
+		{
+			if (const AProductItem* P = Ref.Get()) Collected.Add(ProductKey(P));
+		}
+	}
+	auto TextBox = [&](const FString& Str, FLinearColor Tint, float X, float Y, float Width, float Height)
+	{
+		Label(*this,Font,Str,Tint,X,Y*S,Width*S,Height*S);
+	};
+	const float L = 14*S;
+	const float R = W - 184*S;
+	const float Bottom = 51.f + 27.f*ReceiptKeys.Num();
+	DrawRect(Shadow,L+3*S,16*S,176*S,(Bottom-10)*S);
+	DrawRect(Paper,L,12*S,176*S,(Bottom-12)*S);
+	TArray<FCanvasUVTri> Teeth;
+	for (int32 I=0; I<11; ++I)
+	{
+		const float X = L+16*I*S;
+		Triangle(Teeth,{X,(Bottom-.5f)*S},{X+16*S,(Bottom-.5f)*S},{X+8*S,(Bottom+6)*S},Paper);
+	}
+	Canvas->K2_DrawTriangle(nullptr,Teeth);
+	int32 Done = 0;
+	for (const FString& Key : ReceiptKeys) if (Collected.Contains(Key)) ++Done;
+	TextBox(TEXT("SHOPPING LIST"),Ink,L+7*S,20,119,17);
+	TextBox(FString::Printf(TEXT("%d/%d"),Done,ReceiptKeys.Num()),Ink,L+129*S,20,40,17);
+	DrawRect(Ink,L+8*S,41*S,160*S,2*S);
+	bool Next = true;
+	const FLinearColor Green = FLinearColor::FromSRGBColor(FColor(39,118,32));
+	for (int32 I=0; I<ReceiptKeys.Num(); ++I)
+	{
+		const float Y = 47.f + 27.f*I;
+		const bool Checked = Collected.Contains(ReceiptKeys[I]);
+		if (!Checked && Next)
+		{
+			DrawRect(Gold,L+5*S,Y*S,166*S,25*S);
+			Next = false;
+		}
+		if (UTexture2D* Pic = ReceiptIcons[I].Get())
+			DrawTexture(Pic,L+8*S,(Y+1)*S,23*S,23*S,0,0,1,1);
+		else TextBox(FString::FromInt(I+1),Ink,L+9*S,Y+5,18,14);
+		TextBox(ReceiptNames[I],Ink,L+33*S,Y+4,108,17);
+		const float BX = L+148*S;
+		DrawRect(Checked ? Green : Ink,BX,(Y+4)*S,17*S,17*S);
+		if (Checked)
+		{
+			DrawLine(BX+3*S,(Y+12)*S,BX+7*S,(Y+16)*S,Paper,2.4f*S);
+			DrawLine(BX+7*S,(Y+16)*S,BX+14*S,(Y+8)*S,Paper,2.4f*S);
+			DrawLine(L+33*S,(Y+12)*S,L+141*S,(Y+14)*S,Green,2*S);
+		}
+		else DrawRect(Paper,BX+2*S,(Y+6)*S,13*S,13*S);
+	}
+	const bool Urgent = GS->MatchPhase == EAisleMatchPhase::InProgress && GS->RemainingTime <= 15.f;
+	Tag(Canvas,CenterX-89*S,12*S,178*S,55*S,Urgent ? Red : Ink);
+	TextBox(TimerText,Paper,CenterX-72*S,16,144,45);
+	Tag(Canvas,CenterX-66*S,70*S,139*S,30*S,Red,true);
+	Canvas->K2_DrawPolygon(nullptr,FVector2D(CenterX-63*S,85*S),FVector2D(3*S,3*S),12,Paper);
+	TextBox(FString::Printf(TEXT("TARGET $%.0f"),GS->TargetPrice),Paper,CenterX-53*S,75,118,19);
+	const float Progress = GS->TargetPrice > 0.f ? FMath::Clamp(Mine/GS->TargetPrice,0.f,1.f) : 0.f;
+	DrawRect(Paper,CenterX-81*S,104*S,162*S,14*S);
+	DrawRect(Ink,CenterX-80*S,105*S,160*S,12*S);
+	DrawRect(Gold,CenterX-78*S,107*S,156*S*Progress,8*S);
+	Tag(Canvas,R+14*S,12*S,123*S,24*S,Ink);
+	TextBox(TEXT("CART TOTAL"),Paper,R+21*S,16,109,16);
+	Tag(Canvas,R,35*S,170*S,32*S,Gold);
+	TextBox(TEXT("YOU"),Ink,R+7*S,41,53,19);
+	TextBox(FString::Printf(TEXT("$%.2f"),Mine),Ink,R+63*S,39,97,23);
+	if (HasRival)
+	{
+		Tag(Canvas,R-4*S,68*S,170*S,32*S,Ink);
+		TextBox(TEXT("RIVAL"),Paper,R+4*S,74,55,18);
+		TextBox(FString::Printf(TEXT("$%.2f"),Rival),Paper,R+59*S,72,97,23);
+	}
 }
 
 void AAisle_RushHUD::DrawFinishBanner(UFont* Font, float CenterX)
@@ -328,10 +501,10 @@ void AAisle_RushHUD::DrawFinishBanner(UFont* Font, float CenterX)
 	const float CardX = CenterX - CardW * 0.5f;
 	const float CardY = CenterY - CardH * 0.5f;
 	const FLinearColor AccentColor = GS->bIsDraw
-		? FLinearColor(0.85f, 0.85f, 0.9f, 1.0f)
-		: (bIAmWinner ? FLinearColor(0.2f, 1.0f, 0.45f, 1.0f) : FLinearColor(1.0f, 0.35f, 0.35f, 1.0f));
+		? AisleTicket::Paper
+		: (bIAmWinner ? AisleTicket::Gold : AisleTicket::Red);
 
-	DrawRect(FLinearColor(0.03f, 0.05f, 0.09f, 0.92f), CardX, CardY, CardW, CardH);
+	DrawRect(AisleTicket::Ink, CardX, CardY, CardW, CardH);
 	DrawRect(AccentColor, CardX, CardY, CardW, 4.0f);
 
 	float TW = 0.0f, TH = 0.0f;
@@ -423,7 +596,7 @@ void AAisle_RushHUD::DrawMatchLeaderboard(UFont* Font, float CenterX)
 		const float CardX = CenterX - CardW * 0.5f;
 		const float CardY = CenterY - CardH * 0.5f;
 
-		DrawRect(FLinearColor(0.03f, 0.05f, 0.09f, 0.92f), CardX, CardY, CardW, CardH);
+		DrawRect(AisleTicket::Ink, CardX, CardY, CardW, CardH);
 		DrawRect(FLinearColor(1.0f, 0.85f, 0.2f, 1.0f), CardX, CardY, CardW, 3.0f);
 
 		const FString Title = GS->bIsDraw

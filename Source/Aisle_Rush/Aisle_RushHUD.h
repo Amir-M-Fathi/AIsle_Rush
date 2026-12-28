@@ -63,9 +63,25 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cart Prices", meta = (ClampMin = "200.0"))
 	float MaxCartPriceDistance = 2500.0f;
 
+	/** Optional runtime-cached bold condensed font. */
+	UPROPERTY(EditDefaultsOnly, Category="Match HUD")
+	TObjectPtr<class UFont> ReceiptFont;
+
+	/** Optional input label. Leave blank for a device-neutral grab prompt. */
+	UPROPERTY(EditDefaultsOnly, Category="Match HUD")
+	FString GrabHintKey;
+
 	virtual void DrawHUD() override;
 
 private:
+	TWeakObjectPtr<class UCartScoreTrackerComponent> ReceiptCart;
+	TArray<FString> ReceiptKeys;
+	TArray<FString> ReceiptNames;
+	TArray<TWeakObjectPtr<class UTexture2D>> ReceiptIcons;
+	float NextCartSearch = 0.f;
+	float NextListSearch = 0.f;
+	bool bReceiptLocked = false;
+
 	void DrawTargetPriceBadge(UFont* Font, float CenterX);
 	void DrawFinishBanner(UFont* Font, float CenterX);
 	void DrawMatchLeaderboard(UFont* Font, float CenterX);
