@@ -16,6 +16,7 @@ void UAisleRushMatchHUDWidget::NativeConstruct()
 			GS->OnLeaderboardUpdated.AddUniqueDynamic(this, &UAisleRushMatchHUDWidget::HandleLeaderboardUpdated);
 			GS->OnMatchTimeUpdated.AddUniqueDynamic(this, &UAisleRushMatchHUDWidget::HandleTimeUpdated);
 			GS->OnTargetPriceChanged.AddUniqueDynamic(this, &UAisleRushMatchHUDWidget::HandleTargetPriceChanged);
+			GS->OnShoppingListUpdated.AddUniqueDynamic(this, &UAisleRushMatchHUDWidget::HandleShoppingListUpdated);
 			GS->OnMatchPhaseChanged.AddUniqueDynamic(this, &UAisleRushMatchHUDWidget::HandlePhaseChanged);
 			GS->OnMatchFinished.AddUniqueDynamic(this, &UAisleRushMatchHUDWidget::HandleMatchFinished);
 		}
@@ -31,6 +32,7 @@ void UAisleRushMatchHUDWidget::NativeDestruct()
 		GS->OnLeaderboardUpdated.RemoveDynamic(this, &UAisleRushMatchHUDWidget::HandleLeaderboardUpdated);
 		GS->OnMatchTimeUpdated.RemoveDynamic(this, &UAisleRushMatchHUDWidget::HandleTimeUpdated);
 		GS->OnTargetPriceChanged.RemoveDynamic(this, &UAisleRushMatchHUDWidget::HandleTargetPriceChanged);
+		GS->OnShoppingListUpdated.RemoveDynamic(this, &UAisleRushMatchHUDWidget::HandleShoppingListUpdated);
 		GS->OnMatchPhaseChanged.RemoveDynamic(this, &UAisleRushMatchHUDWidget::HandlePhaseChanged);
 		GS->OnMatchFinished.RemoveDynamic(this, &UAisleRushMatchHUDWidget::HandleMatchFinished);
 	}
@@ -151,12 +153,22 @@ bool UAisleRushMatchHUDWidget::DidWinByTargetPrice() const
 	return false;
 }
 
+TArray<FAisleShoppingListItem> UAisleRushMatchHUDWidget::GetShoppingList() const
+{
+	if (const AAisle_RushGameState* GS = CachedGameState.Get())
+	{
+		return GS->ShoppingList;
+	}
+	return {};
+}
+
 void UAisleRushMatchHUDWidget::RefreshUI()
 {
 	HandleLeaderboardUpdated();
 	if (const AAisle_RushGameState* GS = CachedGameState.Get())
 	{
 		HandleTargetPriceChanged(GS->TargetPrice);
+		HandleShoppingListUpdated();
 		HandleTimeUpdated(GS->RemainingTime);
 		HandlePhaseChanged(GS->MatchPhase);
 	}
@@ -175,6 +187,11 @@ void UAisleRushMatchHUDWidget::HandleTimeUpdated(float RemainingTime)
 void UAisleRushMatchHUDWidget::HandleTargetPriceChanged(float NewTargetPrice)
 {
 	OnTargetPriceChanged(NewTargetPrice);
+}
+
+void UAisleRushMatchHUDWidget::HandleShoppingListUpdated()
+{
+	OnShoppingListUpdated(GetShoppingList());
 }
 
 void UAisleRushMatchHUDWidget::HandlePhaseChanged(EAisleMatchPhase NewPhase)

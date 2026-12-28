@@ -34,9 +34,16 @@ public:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Match UI|Events")
 	void OnTargetPriceChanged(float NewTargetPrice);
 
+	/** Called whenever the shared random shopping list changes */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Match UI|Events")
+	void OnShoppingListUpdated(const TArray<FAisleShoppingListItem>& Items);
+
 	/** Called when the match finishes with the winner info */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Match UI|Events")
 	void OnMatchEnded(const FString& WinnerName, float WinnerPrice, bool bIsDraw);
+
+	UFUNCTION(BlueprintPure, Category = "Match UI|Data")
+	TArray<FAisleShoppingListItem> GetShoppingList() const;
 
 	UFUNCTION(BlueprintPure, Category = "Match UI|Data")
 	float GetTargetPrice() const;
@@ -85,6 +92,9 @@ private:
 
 	UFUNCTION()
 	void HandleTargetPriceChanged(float NewTargetPrice);
+
+	UFUNCTION()
+	void HandleShoppingListUpdated();
 
 	UFUNCTION()
 	void HandlePhaseChanged(EAisleMatchPhase NewPhase);

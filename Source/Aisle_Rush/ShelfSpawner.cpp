@@ -110,14 +110,21 @@ void AShelfSpawner::RespawnAllProducts()
 		return;
 	}
 
-	TArray<FProductData*> AvailableProducts;
-	ProductDataTable->GetAllRows<FProductData>(TEXT("ShelfSpawner"), AvailableProducts);
-
-	// Keep rows that have either a valid Mesh or a valid ItemClass Blueprint, and positive spawn weight
-	AvailableProducts.RemoveAll([](const FProductData* Row)
+	struct FSpawnableRow
 	{
-		return !Row || (!Row->Mesh && !Row->ItemClass) || Row->SpawnWeight <= 0.0f;
-	});
+		FName RowName = NAME_None;
+		const FProductData* Data = nullptr;
+	};
+
+	TArray<FSpawnableRow> AvailableProducts;
+	for (const TPair<FName, uint8*>& Pair : ProductDataTable->GetRowMap())
+	{
+		const FProductData* Row = reinterpret_cast<const FProductData*>(Pair.Value);
+		if (Row && (Row->Mesh || Row->ItemClass) && Row->SpawnWeight > 0.0f)
+		{
+			AvailableProducts.Add({ Pair.Key, Row });
+		}
+	}
 
 	if (AvailableProducts.Num() == 0)
 	{
@@ -126,9 +133,9 @@ void AShelfSpawner::RespawnAllProducts()
 	}
 
 	float TotalWeight = 0.0f;
-	for (const FProductData* Row : AvailableProducts)
+	for (const FSpawnableRow& Entry : AvailableProducts)
 	{
-		TotalWeight += Row->SpawnWeight;
+		TotalWeight += Entry.Data->SpawnWeight;
 	}
 
 	UClass* SpawnClass = ProductActorClass ? ProductActorClass.Get() : AProductItem::StaticClass();
@@ -228,15 +235,21 @@ void AShelfSpawner::RespawnAllProducts()
 					// Weighted random product selection
 					const float PickValue = FMath::FRandRange(0.0f, TotalWeight);
 					float RunningWeight = 0.0f;
-					const FProductData* ChosenData = AvailableProducts.Last();
-					for (const FProductData* Candidate : AvailableProducts)
+					const FSpawnableRow* ChosenEntry = &AvailableProducts.Last();
+					for (const FSpawnableRow& Candidate : AvailableProducts)
 					{
-						RunningWeight += Candidate->SpawnWeight;
+						RunningWeight += Candidate.Data->SpawnWeight;
 						if (PickValue <= RunningWeight)
 						{
-							ChosenData = Candidate;
+							ChosenEntry = &Candidate;
 							break;
 						}
+					}
+					const FProductData* ChosenData = ChosenEntry->Data;
+					FProductData SpawnedData = *ChosenData;
+					if (SpawnedData.ProductId.IsNone())
+					{
+						SpawnedData.ProductId = ChosenEntry->RowName;
 					}
 
 					// Compensate for product meshes whose pivot is offset from their bottom center
@@ -260,7 +273,7 @@ void AShelfSpawner::RespawnAllProducts()
 					{
 						if (AProductItem* NewItem = Cast<AProductItem>(NewActor))
 						{
-							NewItem->ApplyProductData(*ChosenData, !bLockProductsOnShelf);
+							NewItem->ApplyProductData(SpawnedData, !bLockProductsOnShelf);
 						}
 						else if (UStaticMeshComponent* MeshComp = NewActor->FindComponentByClass<UStaticMeshComponent>())
 						{

@@ -65,8 +65,7 @@ namespace AisleTicket
 
 	FString ProductKey(const AProductItem* Item)
 	{
-		const FProductData& Data = Item->ProductData;
-		return Data.ProductId.IsNone() ? Data.DisplayName.ToString().ToUpper() : Data.ProductId.ToString();
+		return Item ? AAisle_RushGameState::MakeShoppingListKey(Item->ProductData) : FString();
 	}
 
 	void DrawSlots(AHUD& HUD, UCanvas* Surface, UFont* Font, const AAisle_RushCharacter& Player,
@@ -205,6 +204,9 @@ void AAisle_RushHUD::DrawHUD()
 	Canvas->K2_DrawPolygon(nullptr, CenterPos, FVector2D(OutlineRadius, OutlineRadius), 24, FLinearColor(0.0f, 0.0f, 0.0f, 0.6f));
 	Canvas->K2_DrawPolygon(nullptr, CenterPos, FVector2D(CurrentRadius, CurrentRadius), 24, DotColor);
 
+	// GTA-style red X around the crosshair when a thrown stun item hits a rival
+	DrawStunHitmarker(CenterPos);
+
 	// Power Charge Bar directly below crosshair while holding Right-Click
 	if (bIsChargingThrow)
 	{
@@ -300,6 +302,64 @@ void AAisle_RushHUD::DrawHUD()
 	}
 }
 
+void AAisle_RushHUD::TriggerStunHitmarker()
+{
+	if (const UWorld* World = GetWorld())
+	{
+		StunHitmarkerEndTime = World->GetTimeSeconds() + FMath::Max(0.05f, StunHitmarkerDuration);
+	}
+}
+
+void AAisle_RushHUD::DrawStunHitmarker(const FVector2D& CenterPos)
+{
+	if (!bShowStunHitmarker || !Canvas || StunHitmarkerEndTime <= 0.0f)
+	{
+		return;
+	}
+
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	const float Remaining = StunHitmarkerEndTime - World->GetTimeSeconds();
+	if (Remaining <= 0.0f)
+	{
+		StunHitmarkerEndTime = -1.0f;
+		return;
+	}
+
+	const float Duration = FMath::Max(0.05f, StunHitmarkerDuration);
+	const float Alpha = FMath::Clamp(Remaining / Duration, 0.0f, 1.0f);
+	const float Pop = FMath::Pow(Alpha, 0.6f);
+
+	const float Gap = StunHitmarkerGap + StunHitmarkerPopDistance * Pop;
+	const float Length = StunHitmarkerLength;
+	const float Thickness = StunHitmarkerThickness;
+
+	FLinearColor LineColor = StunHitmarkerColor;
+	LineColor.A *= Alpha;
+
+	const FLinearColor ShadowColor(0.0f, 0.0f, 0.0f, 0.35f * Alpha);
+
+	const FVector2D Dirs[4] = {
+		FVector2D( 0.7071f,  0.7071f),
+		FVector2D(-0.7071f,  0.7071f),
+		FVector2D( 0.7071f, -0.7071f),
+		FVector2D(-0.7071f, -0.7071f)
+	};
+
+	for (const FVector2D& Dir : Dirs)
+	{
+		const FVector2D Start = CenterPos + Dir * Gap;
+		const FVector2D End = CenterPos + Dir * (Gap + Length);
+
+		DrawLine(Start.X, Start.Y, End.X, End.Y, ShadowColor, Thickness + 0.8f);
+		DrawLine(Start.X, Start.Y, End.X, End.Y, LineColor, Thickness);
+	}
+}
+
 void AAisle_RushHUD::DrawTargetPriceBadge(UFont* Font, float CenterX)
 {
 	const UWorld* World = GetWorld();
@@ -358,40 +418,21 @@ void AAisle_RushHUD::DrawTargetPriceBadge(UFont* Font, float CenterX)
 	}
 	if (ReceiptCart.IsValid()) Mine = ReceiptCart->CurrentTotalPrice;
 
-	// Select up to five distinct shelf products. The checklist is informational only.
-	if (!bReceiptLocked && Now >= NextListSearch)
-	{
-		NextListSearch = Now + 1.f;
-		TMap<FString, AProductItem*> Products;
-		for (TActorIterator<AProductItem> It(GetWorld()); It; ++It)
-		{
-			AProductItem* P = *It;
-			if (!IsValid(P) || P->IsHidden() || P->GetPrice() <= 0.f) continue;
-			const FString Key = ProductKey(P);
-			if (!Key.IsEmpty()) Products.Add(Key,P);
-		}
-		if (Products.Num())
-		{
-			ReceiptKeys.Reset(); ReceiptNames.Reset(); ReceiptIcons.Reset();
-			Products.GetKeys(ReceiptKeys);
-			ReceiptKeys.Sort();
-			if (ReceiptKeys.Num() > 5) ReceiptKeys.SetNum(5);
-			for (const FString& Key : ReceiptKeys)
-			{
-				const AProductItem* P = Products.FindChecked(Key);
-				FString Title = P->GetDisplayName().ToString();
-				ReceiptNames.Add(Title.IsEmpty() ? Key : Title);
-				ReceiptIcons.Add(P->ProductData.Icon);
-			}
-			bReceiptLocked = GS->MatchPhase != EAisleMatchPhase::Countdown;
-		}
-	}
+	// Shared random shopping list from GameState (identical for both players).
+	const TArray<FAisleShoppingListItem>& ShoppingList = GS->ShoppingList;
 	TSet<FString> Collected;
 	if (ReceiptCart.IsValid())
 	{
 		for (const auto& Ref : ReceiptCart->GetReceiptItems())
 		{
-			if (const AProductItem* P = Ref.Get()) Collected.Add(ProductKey(P));
+			if (const AProductItem* P = Ref.Get())
+			{
+				const FString Key = ProductKey(P);
+				if (!Key.IsEmpty())
+				{
+					Collected.Add(Key);
+				}
+			}
 		}
 	}
 	auto TextBox = [&](const FString& Str, FLinearColor Tint, float X, float Y, float Width, float Height)
@@ -400,7 +441,7 @@ void AAisle_RushHUD::DrawTargetPriceBadge(UFont* Font, float CenterX)
 	};
 	const float L = 14*S;
 	const float R = W - 184*S;
-	const float Bottom = 51.f + 27.f*ReceiptKeys.Num();
+	const float Bottom = 51.f + 27.f*ShoppingList.Num();
 	DrawRect(Shadow,L+3*S,16*S,176*S,(Bottom-10)*S);
 	DrawRect(Paper,L,12*S,176*S,(Bottom-12)*S);
 	TArray<FCanvasUVTri> Teeth;
@@ -411,25 +452,30 @@ void AAisle_RushHUD::DrawTargetPriceBadge(UFont* Font, float CenterX)
 	}
 	Canvas->K2_DrawTriangle(nullptr,Teeth);
 	int32 Done = 0;
-	for (const FString& Key : ReceiptKeys) if (Collected.Contains(Key)) ++Done;
+	for (const FAisleShoppingListItem& Entry : ShoppingList)
+	{
+		if (Collected.Contains(Entry.Key)) ++Done;
+	}
 	TextBox(TEXT("SHOPPING LIST"),Ink,L+7*S,20,119,17);
-	TextBox(FString::Printf(TEXT("%d/%d"),Done,ReceiptKeys.Num()),Ink,L+129*S,20,40,17);
+	TextBox(FString::Printf(TEXT("%d/%d"),Done,ShoppingList.Num()),Ink,L+129*S,20,40,17);
 	DrawRect(Ink,L+8*S,41*S,160*S,2*S);
 	bool Next = true;
 	const FLinearColor Green = FLinearColor::FromSRGBColor(FColor(39,118,32));
-	for (int32 I=0; I<ReceiptKeys.Num(); ++I)
+	for (int32 I=0; I<ShoppingList.Num(); ++I)
 	{
+		const FAisleShoppingListItem& Entry = ShoppingList[I];
 		const float Y = 47.f + 27.f*I;
-		const bool Checked = Collected.Contains(ReceiptKeys[I]);
+		const bool Checked = Collected.Contains(Entry.Key);
 		if (!Checked && Next)
 		{
 			DrawRect(Gold,L+5*S,Y*S,166*S,25*S);
 			Next = false;
 		}
-		if (UTexture2D* Pic = ReceiptIcons[I].Get())
+		if (UTexture2D* Pic = Entry.Icon.Get())
 			DrawTexture(Pic,L+8*S,(Y+1)*S,23*S,23*S,0,0,1,1);
 		else TextBox(FString::FromInt(I+1),Ink,L+9*S,Y+5,18,14);
-		TextBox(ReceiptNames[I],Ink,L+33*S,Y+4,108,17);
+		const FString DisplayTitle = Entry.DisplayName.IsEmpty() ? Entry.Key : Entry.DisplayName.ToString();
+		TextBox(DisplayTitle,Ink,L+33*S,Y+4,108,17);
 		const float BX = L+148*S;
 		DrawRect(Checked ? Green : Ink,BX,(Y+4)*S,17*S,17*S);
 		if (Checked)
@@ -493,7 +539,9 @@ void AAisle_RushHUD::DrawFinishBanner(UFont* Font, float CenterX)
 		: (bIAmWinner ? TEXT("YOU WIN!") : FString::Printf(TEXT("%s WINS!"), *GS->WinnerName.ToUpper()));
 	const FString SubTitle = GS->bIsDraw
 		? FString::Printf(TEXT("Both carts tied at $%.0f"), GS->WinnerPrice)
-		: FString::Printf(TEXT("%s reached $%.0f"), *GS->WinnerName, GS->WinnerPrice);
+		: ((GS->bWonByTargetPrice && GS->ShoppingList.Num() > 0)
+			? FString::Printf(TEXT("%s completed list & reached $%.0f"), *GS->WinnerName, GS->WinnerPrice)
+			: FString::Printf(TEXT("%s reached $%.0f"), *GS->WinnerName, GS->WinnerPrice));
 
 	const float CenterY = Canvas->ClipY * 0.5f;
 	const float CardW = 340.0f;

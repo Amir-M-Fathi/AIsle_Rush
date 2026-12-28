@@ -80,6 +80,10 @@ struct AISLE_RUSH_API FProductData : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product", meta = (ClampMin = "0.0"))
 	float SpawnWeight = 1.0f;
 
+	/** Tick to allow this product in the shared random shopping list (still requires regular EffectType=None and Price > 0) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product|ShoppingList")
+	bool bIncludeInShoppingList = false;
+
 	/** Optional Blueprint actor class (e.g. BP_GrabbableObject or a custom ability BP) to spawn for this row */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Product|Ability")
 	TSubclassOf<AActor> ItemClass;

@@ -41,6 +41,38 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crosshair")
 	FLinearColor HoverDotColor = FLinearColor(0.2f, 1.0f, 0.45f, 1.0f);
 
+	/** Shows a GTA-style red X around the center crosshair when a thrown Stun item hits a rival */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crosshair|Hitmarker")
+	bool bShowStunHitmarker = true;
+
+	/** Duration (seconds) the red X hitmarker stays visible before fading out */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crosshair|Hitmarker", meta = (ClampMin = "0.05"))
+	float StunHitmarkerDuration = 0.35f;
+
+	/** Color of the stun hitmarker X */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crosshair|Hitmarker")
+	FLinearColor StunHitmarkerColor = FLinearColor(1.0f, 0.0f, 0.0f, 1.0f);
+
+	/** Distance (px) from the center dot to where each line starts after settling */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crosshair|Hitmarker", meta = (ClampMin = "0.0"))
+	float StunHitmarkerGap = 3.0f;
+
+	/** Extra outward offset (px) added right at the moment of impact for the pop effect */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crosshair|Hitmarker", meta = (ClampMin = "0.0"))
+	float StunHitmarkerPopDistance = 2.0f;
+
+	/** Length (px) of each of the 4 hitmarker lines */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crosshair|Hitmarker", meta = (ClampMin = "1.0"))
+	float StunHitmarkerLength = 4.5f;
+
+	/** Thickness (px) of each hitmarker line */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crosshair|Hitmarker", meta = (ClampMin = "0.5"))
+	float StunHitmarkerThickness = 1.4f;
+
+	/** Triggers the red X stun hitmarker on this player's crosshair */
+	UFUNCTION(BlueprintCallable, Category = "Crosshair|Hitmarker")
+	void TriggerStunHitmarker();
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crosshair")
 	float NameYOffset = 22.0f;
 
@@ -75,13 +107,10 @@ public:
 
 private:
 	TWeakObjectPtr<class UCartScoreTrackerComponent> ReceiptCart;
-	TArray<FString> ReceiptKeys;
-	TArray<FString> ReceiptNames;
-	TArray<TWeakObjectPtr<class UTexture2D>> ReceiptIcons;
 	float NextCartSearch = 0.f;
-	float NextListSearch = 0.f;
-	bool bReceiptLocked = false;
+	float StunHitmarkerEndTime = -1.0f;
 
+	void DrawStunHitmarker(const FVector2D& CenterPos);
 	void DrawTargetPriceBadge(UFont* Font, float CenterX);
 	void DrawFinishBanner(UFont* Font, float CenterX);
 	void DrawMatchLeaderboard(UFont* Font, float CenterX);

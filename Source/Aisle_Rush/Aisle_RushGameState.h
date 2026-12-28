@@ -4,7 +4,33 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameStateBase.h"
+#include "ProductTypes.h"
 #include "Aisle_RushGameState.generated.h"
+
+class UCartScoreTrackerComponent;
+class UTexture2D;
+
+USTRUCT(BlueprintType)
+struct AISLE_RUSH_API FAisleShoppingListItem
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|ShoppingList")
+	FName ProductId = NAME_None;
+
+	/** Normalized key used to match AProductItem instances against this entry */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|ShoppingList")
+	FString Key;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|ShoppingList")
+	FText DisplayName;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|ShoppingList")
+	TObjectPtr<UTexture2D> Icon = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|ShoppingList")
+	float Price = 0.0f;
+};
 
 UENUM(BlueprintType)
 enum class EAisleMatchPhase : uint8
@@ -40,6 +66,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMatchTimeUpdated, float, Remainin
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnTargetPriceChanged, float, NewTargetPrice);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnMatchFinished, FString, WinnerName, float, WinnerPrice, bool, bIsDraw);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnLeaderboardUpdated);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnShoppingListUpdated);
 
 /**
  * Offline GameState for competitive supermarket matches against NPC shoppers.
@@ -89,6 +116,10 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Match|Score")
 	TArray<FAisleCompetitorScore> Competitors;
 
+	/** Shared random shopping list required (together with TargetPrice) to win at checkout */
+	UPROPERTY(BlueprintReadOnly, Category = "Match|ShoppingList")
+	TArray<FAisleShoppingListItem> ShoppingList;
+
 	UPROPERTY(BlueprintAssignable, Category = "Match|Events")
 	FOnMatchPhaseChanged OnMatchPhaseChanged;
 
@@ -103,6 +134,9 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "Match|Events")
 	FOnLeaderboardUpdated OnLeaderboardUpdated;
+
+	UPROPERTY(BlueprintAssignable, Category = "Match|Events")
+	FOnShoppingListUpdated OnShoppingListUpdated;
 
 	UFUNCTION(BlueprintCallable, Category = "Match|Score")
 	void RegisterCompetitor(AActor* CompetitorActor, const FString& DisplayName, bool bIsPlayer);
@@ -122,6 +156,19 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Match")
 	FString GetFormattedRemainingTime() const;
 
+	/** Builds a stable normalized matching key from product data */
+	UFUNCTION(BlueprintPure, Category = "Match|ShoppingList")
+	static FString MakeShoppingListKey(const FProductData& Data);
+
+	/** Returns how many items from ShoppingList are currently inside CartTracker */
+	UFUNCTION(BlueprintPure, Category = "Match|ShoppingList")
+	int32 GetCartShoppingListProgress(const UCartScoreTrackerComponent* CartTracker, int32& OutRequiredCount) const;
+
+	/** Returns true when CartTracker contains every item in ShoppingList (or list is empty) */
+	UFUNCTION(BlueprintPure, Category = "Match|ShoppingList")
+	bool DoesCartHaveAllShoppingListItems(const UCartScoreTrackerComponent* CartTracker) const;
+
+	void SetShoppingList(const TArray<FAisleShoppingListItem>& NewList);
 	void ResetAllScores();
 	void SetMatchPhase(EAisleMatchPhase NewPhase);
 	void SetRemainingTime(float NewTime);

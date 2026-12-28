@@ -2,8 +2,10 @@
 
 #include "ProductItem.h"
 #include "Aisle_RushCharacter.h"
+#include "Aisle_RushHUD.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 
 AProductItem::AProductItem()
 {
@@ -168,7 +170,21 @@ void AProductItem::OnProductHitPlayer_Implementation(AActor* HitPlayer, float Im
 			const float ChargeMultiplier = FMath::Lerp(1.0f, FMath::Max(1.0f, ProductData.MaxChargeDurationMultiplier), ThrownChargeRatio);
 			const float RawDuration = ProductData.EffectDuration * ChargeMultiplier;
 			const float FinalDuration = FMath::Min(RawDuration, FMath::Max(0.1f, ProductData.MaxStunDuration));
+			const bool bTargetHasShield = HitCharacter->HasShield();
 			HitCharacter->ApplyStun(FinalDuration);
+			if (!bTargetHasShield)
+			{
+				if (APawn* ThrowerPawn = Cast<APawn>(ThrowerActor.Get()))
+				{
+					if (APlayerController* ThrowerPC = Cast<APlayerController>(ThrowerPawn->GetController()))
+					{
+						if (AAisle_RushHUD* ThrowerHUD = Cast<AAisle_RushHUD>(ThrowerPC->GetHUD()))
+						{
+							ThrowerHUD->TriggerStunHitmarker();
+						}
+					}
+				}
+			}
 			Destroy();
 		}
 		break;

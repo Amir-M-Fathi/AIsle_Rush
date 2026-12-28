@@ -8,6 +8,9 @@
 #include "CartScoreTrackerComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/DataTable.h"
+#include "ProductItem.h"
+#include "ProductTypes.h"
 #include "ShelfSpawner.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -31,6 +34,12 @@ AAisle_RushGameMode::AAisle_RushGameMode()
 	else
 	{
 		CartBlueprintClass = AAisleShoppingCart::StaticClass();
+	}
+
+	static ConstructorHelpers::FObjectFinder<UDataTable> ProductsDTFinder(TEXT("/Game/MyStuff/Data/DT_Products.DT_Products"));
+	if (ProductsDTFinder.Succeeded())
+	{
+		ShoppingListDataTable = ProductsDTFinder.Object;
 	}
 }
 
@@ -59,6 +68,10 @@ void AAisle_RushGameMode::BeginPlay()
 	{
 		StartCountdownOrMatch();
 		GetWorldTimerManager().SetTimer(MatchTickTimerHandle, this, &AAisle_RushGameMode::UpdateMatchTick, 0.25f, true);
+	}
+	else
+	{
+		GenerateRandomShoppingList();
 	}
 }
 
@@ -365,6 +378,131 @@ void AAisle_RushGameMode::SetTargetPrice(float NewTargetPrice)
 	}
 }
 
+void AAisle_RushGameMode::GenerateRandomShoppingList()
+{
+	AAisle_RushGameState* AisleGS = GetGameState<AAisle_RushGameState>();
+	UWorld* World = GetWorld();
+	if (!AisleGS || !World)
+	{
+		return;
+	}
+
+	TArray<FAisleShoppingListItem> Candidates;
+	TSet<FString> SeenKeys;
+
+	auto TryAddCandidate = [&Candidates, &SeenKeys](const FProductData& Data, FName FallbackRowName = NAME_None)
+	{
+		if (!Data.bIncludeInShoppingList)
+		{
+			return;
+		}
+
+		// Only regular priced items (exclude Shield, Stun, Knockback, Custom/special items)
+		if (Data.EffectType != EProductEffectType::None)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("ShoppingList: Skipped '%s' (EffectType != None)."), *FallbackRowName.ToString());
+			return;
+		}
+
+		if (Data.Price <= 0.0f)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("ShoppingList: Skipped '%s' (Price <= 0)."), *FallbackRowName.ToString());
+			return;
+		}
+
+		FProductData EffectiveData = Data;
+		if (EffectiveData.ProductId.IsNone() && !FallbackRowName.IsNone())
+		{
+			EffectiveData.ProductId = FallbackRowName;
+		}
+
+		const FString Key = AAisle_RushGameState::MakeShoppingListKey(EffectiveData);
+		if (Key.IsEmpty())
+		{
+			UE_LOG(LogTemp, Warning, TEXT("ShoppingList: Skipped '%s' (empty Key)."), *FallbackRowName.ToString());
+			return;
+		}
+		if (SeenKeys.Contains(Key))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("ShoppingList: Skipped '%s' (duplicate Key '%s')."), *FallbackRowName.ToString(), *Key);
+			return;
+		}
+
+		SeenKeys.Add(Key);
+
+		FAisleShoppingListItem Entry;
+		Entry.ProductId = EffectiveData.ProductId;
+		Entry.Key = Key;
+		Entry.DisplayName = EffectiveData.DisplayName.IsEmpty() ? FText::FromString(Key) : EffectiveData.DisplayName;
+		Entry.Icon = EffectiveData.Icon;
+		Entry.Price = EffectiveData.Price;
+		Candidates.Add(MoveTemp(Entry));
+	};
+
+	UDataTable* TableToUse = ShoppingListDataTable.Get();
+	if (!TableToUse)
+	{
+		for (TActorIterator<AShelfSpawner> It(World); It; ++It)
+		{
+			if (It->ProductDataTable)
+			{
+				TableToUse = It->ProductDataTable;
+				break;
+			}
+		}
+	}
+
+	if (TableToUse)
+	{
+		for (const TPair<FName, uint8*>& Pair : TableToUse->GetRowMap())
+		{
+			const FProductData* Row = reinterpret_cast<const FProductData*>(Pair.Value);
+			if (!Row || !Row->bIncludeInShoppingList)
+			{
+				continue;
+			}
+			if (Row->SpawnWeight <= 0.0f)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("ShoppingList: Skipped '%s' (SpawnWeight <= 0)."), *Pair.Key.ToString());
+				continue;
+			}
+			if (!Row->Mesh && !Row->ItemClass)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("ShoppingList: Skipped '%s' (missing both Mesh and ItemClass)."), *Pair.Key.ToString());
+				continue;
+			}
+			TryAddCandidate(*Row, Pair.Key);
+		}
+	}
+
+	// Fallback if no DataTable was available or yielded no eligible items
+	if (Candidates.Num() == 0)
+	{
+		for (TActorIterator<AProductItem> It(World); It; ++It)
+		{
+			const AProductItem* Item = *It;
+			if (!IsValid(Item) || Item->IsHidden())
+			{
+				continue;
+			}
+			TryAddCandidate(Item->ProductData);
+		}
+	}
+
+	// Shuffle candidates randomly (Fisher-Yates)
+	for (int32 i = Candidates.Num() - 1; i > 0; --i)
+	{
+		const int32 j = FMath::RandRange(0, i);
+		Candidates.Swap(i, j);
+	}
+
+	const int32 FinalCount = FMath::Clamp(ShoppingListCount, 0, Candidates.Num());
+	Candidates.SetNum(FinalCount);
+
+	AisleGS->SetShoppingList(Candidates);
+	UE_LOG(LogTemp, Log, TEXT("AAisle_RushGameMode: Generated shared random shopping list with %d items."), Candidates.Num());
+}
+
 bool AAisle_RushGameMode::TryCheckoutCart(AActor* CartActor, AActor* PlayerActor)
 {
 	AAisle_RushGameState* AisleGS = GetGameState<AAisle_RushGameState>();
@@ -388,7 +526,9 @@ bool AAisle_RushGameMode::TryCheckoutCart(AActor* CartActor, AActor* PlayerActor
 		return false;
 	}
 
-	if (Tracker->CurrentTotalPrice + KINDA_SMALL_NUMBER < TargetPrice)
+	const bool bMeetsTargetPrice = (Tracker->CurrentTotalPrice + KINDA_SMALL_NUMBER >= TargetPrice);
+	const bool bHasAllListItems = AisleGS->DoesCartHaveAllShoppingListItems(Tracker);
+	if (!bMeetsTargetPrice || !bHasAllListItems)
 	{
 		return false;
 	}
@@ -421,6 +561,7 @@ void AAisle_RushGameMode::StartCountdownOrMatch()
 	AisleGS->ClearWinnerResult();
 	AisleGS->ResetAllScores();
 	AisleGS->SetTargetPrice(TargetPrice);
+	GenerateRandomShoppingList();
 
 	InternalMatchRemaining = MatchDurationSeconds;
 	AisleGS->SetRemainingTime(InternalMatchRemaining);

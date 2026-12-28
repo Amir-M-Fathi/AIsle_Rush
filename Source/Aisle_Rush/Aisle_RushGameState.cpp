@@ -1,6 +1,8 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Aisle_RushGameState.h"
+#include "CartScoreTrackerComponent.h"
+#include "ProductItem.h"
 
 AAisle_RushGameState::AAisle_RushGameState()
 {
@@ -127,6 +129,64 @@ FString AAisle_RushGameState::GetFormattedRemainingTime() const
 	const int32 Minutes = TotalSeconds / 60;
 	const int32 Seconds = TotalSeconds % 60;
 	return FString::Printf(TEXT("%02d:%02d"), Minutes, Seconds);
+}
+
+FString AAisle_RushGameState::MakeShoppingListKey(const FProductData& Data)
+{
+	FString Key = Data.ProductId.IsNone() ? Data.DisplayName.ToString() : Data.ProductId.ToString();
+	Key.TrimStartAndEndInline();
+	return Key.ToUpper();
+}
+
+void AAisle_RushGameState::SetShoppingList(const TArray<FAisleShoppingListItem>& NewList)
+{
+	ShoppingList = NewList;
+	OnShoppingListUpdated.Broadcast();
+}
+
+int32 AAisle_RushGameState::GetCartShoppingListProgress(const UCartScoreTrackerComponent* CartTracker, int32& OutRequiredCount) const
+{
+	OutRequiredCount = ShoppingList.Num();
+	if (!CartTracker || ShoppingList.Num() == 0)
+	{
+		return 0;
+	}
+
+	TSet<FString> CollectedKeys;
+	for (const TWeakObjectPtr<AProductItem>& ItemRef : CartTracker->GetReceiptItems())
+	{
+		if (const AProductItem* Item = ItemRef.Get())
+		{
+			const FString Key = MakeShoppingListKey(Item->ProductData);
+			if (!Key.IsEmpty())
+			{
+				CollectedKeys.Add(Key);
+			}
+		}
+	}
+
+	int32 MatchedCount = 0;
+	for (const FAisleShoppingListItem& Required : ShoppingList)
+	{
+		if (CollectedKeys.Contains(Required.Key))
+		{
+			++MatchedCount;
+		}
+	}
+
+	return MatchedCount;
+}
+
+bool AAisle_RushGameState::DoesCartHaveAllShoppingListItems(const UCartScoreTrackerComponent* CartTracker) const
+{
+	if (ShoppingList.Num() == 0)
+	{
+		return true;
+	}
+
+	int32 RequiredCount = 0;
+	const int32 MatchedCount = GetCartShoppingListProgress(CartTracker, RequiredCount);
+	return MatchedCount >= RequiredCount;
 }
 
 void AAisle_RushGameState::ResetAllScores()

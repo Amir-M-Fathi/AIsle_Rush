@@ -7,6 +7,7 @@
 #include "Aisle_RushGameMode.generated.h"
 
 class AAisle_RushGameState;
+class UDataTable;
 
 /**
  * Local 2-player split-screen GameMode for Aisle Rush.
@@ -45,6 +46,18 @@ public:
 	/** Target cart price ($) required to win immediately at the checkout zone */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|Goal", meta = (ClampMin = "0.0"))
 	float TargetPrice = 1500.0f;
+
+	/** Number of random regular priced products picked for the shared shopping list at match start */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|ShoppingList", meta = (ClampMin = "0", ClampMax = "12"))
+	int32 ShoppingListCount = 5;
+
+	/** DataTable (row struct FProductData) used to build the shared random shopping list */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|ShoppingList")
+	TObjectPtr<UDataTable> ShoppingListDataTable;
+
+	/** Generates a new shared random shopping list (regular priced items only) and pushes it to GameState */
+	UFUNCTION(BlueprintCallable, Category = "Match|ShoppingList")
+	void GenerateRandomShoppingList();
 
 	/** If true, the countdown/match timer starts automatically on BeginPlay */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Match|Timer")

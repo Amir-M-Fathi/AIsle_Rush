@@ -165,6 +165,11 @@ void AAisle_RushCharacter::DoMove(float Right, float Forward)
 
 void AAisle_RushCharacter::DoJumpStart()
 {
+	if (IsHoldingCart())
+	{
+		return;
+	}
+
 	// pass Jump to the character
 	Jump();
 }
@@ -173,6 +178,37 @@ void AAisle_RushCharacter::DoJumpEnd()
 {
 	// pass StopJumping to the character
 	StopJumping();
+}
+
+bool AAisle_RushCharacter::CanJumpInternal_Implementation() const
+{
+	if (IsHoldingCart())
+	{
+		return false;
+	}
+
+	return Super::CanJumpInternal_Implementation();
+}
+
+bool AAisle_RushCharacter::IsHoldingCart() const
+{
+	if (HeldCart.IsValid())
+	{
+		return true;
+	}
+
+	// Also detect carts attached directly to this character (e.g., BP_ShoppingCart grabbed with keyboard E via AttachToActor)
+	TArray<AActor*> AttachedActors;
+	GetAttachedActors(AttachedActors);
+	for (const AActor* Attached : AttachedActors)
+	{
+		if (IsValid(Attached) && (Attached->ActorHasTag(FName("ShoppingCart")) || Attached->GetName().Contains(TEXT("ShoppingCart"))))
+		{
+			return true;
+		}
+	}
+
+	return false;
 }
 
 void AAisle_RushCharacter::DoGrabStart()

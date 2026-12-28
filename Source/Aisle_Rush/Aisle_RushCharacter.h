@@ -115,6 +115,8 @@ protected:
 	UFUNCTION(BlueprintCallable, Category="Input")
 	virtual void DoJumpEnd();
 
+	virtual bool CanJumpInternal_Implementation() const override;
+
 	/** Handles grab start input (left mouse press) */
 	UFUNCTION(BlueprintCallable, Category="Input")
 	virtual void DoGrabStart();
@@ -176,6 +178,10 @@ protected:
 	/** Returns the shopping cart currently being pushed by this character, or nullptr */
 	UFUNCTION(BlueprintPure, Category="Cart")
 	AActor* GetHeldCart() const { return HeldCart.Get(); }
+
+	/** Returns true if this character is currently holding/pushing a shopping cart (gamepad or keyboard) */
+	UFUNCTION(BlueprintPure, Category="Cart")
+	bool IsHoldingCart() const;
 
 	/** Yaw rotation offset (degrees) applied when pushing BP_ShoppingCart with Gamepad Y/Triangle (adjust to 90, -90, 0, or 180 so handles face you) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cart")
