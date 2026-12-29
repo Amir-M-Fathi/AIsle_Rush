@@ -11,7 +11,7 @@
 
 namespace AisleCheckoutVisuals
 {
-    static TAutoConsoleVariable<float> Yaw(TEXT("Aisle.CheckoutYaw"),0.f,TEXT("Additional floor arrow rotation in degrees."));
+    static TAutoConsoleVariable<float> Yaw(TEXT("Aisle.CheckoutYaw"),90.f,TEXT("Additional floor arrow rotation in degrees."));
     static TAutoConsoleVariable<float> Lift(TEXT("Aisle.CheckoutLift"),1.5f,TEXT("Marker height above zone origin in cm."));
 }
 
