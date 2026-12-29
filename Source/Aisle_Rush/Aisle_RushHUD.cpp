@@ -7,6 +7,9 @@
 #include "GrabComponent.h"
 #include "ProductItem.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "CollisionQueryParams.h"
+#include "HAL/IConsoleManager.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
@@ -65,7 +68,8 @@ namespace AisleTicket
 
 	FString ProductKey(const AProductItem* Item)
 	{
-		return Item ? AAisle_RushGameState::MakeShoppingListKey(Item->ProductData) : FString();
+		const FProductData& Data = Item->ProductData;
+		return Data.ProductId.IsNone() ? Data.DisplayName.ToString().ToUpper() : Data.ProductId.ToString();
 	}
 
 	void DrawSlots(AHUD& HUD, UCanvas* Surface, UFont* Font, const AAisle_RushCharacter& Player,
@@ -117,8 +121,213 @@ namespace AisleTicket
 	}
 }
 
+namespace AisleStunStars
+{
+	static TAutoConsoleVariable<float> DownCm(
+		TEXT("Aisle.StunDown"), 44.f,
+		TEXT("Lower the orbit by this many world centimeters relative to the original placement."));
+	static TAutoConsoleVariable<float> SizeMultiplier(
+		TEXT("Aisle.StunSize"), 1.5f,
+		TEXT("Scale the stun orbit and stars together. 1 = original."));
+
+	// Three gold stars on a lavender orbit. Screen coordinates are local to each player.
+	void Star(TArray<FCanvasUVTri>& Batch, FVector2D At, float Radius, float Roll)
+	{
+		const FLinearColor Edge = FLinearColor::FromSRGBColor(FColor(89,39,112));
+		const FLinearColor Honey = FLinearColor::FromSRGBColor(FColor(255,144,12));
+		const FLinearColor Light = FLinearColor::FromSRGBColor(FColor(255,242,112));
+		for (int32 Layer = 0; Layer < 2; ++Layer)
+		{
+			const float R = Radius * (Layer == 0 ? 1.f : .80f);
+			FVector2D Points[10];
+			for (int32 I = 0; I < 10; ++I)
+			{
+				const float Angle = Roll - PI*.5f + I*PI*.2f;
+				const float Arm = R * ((I%2) ? .52f : 1.f);
+				Points[I] = At + FVector2D(Arm*FMath::Cos(Angle),Arm*FMath::Sin(Angle));
+			}
+			for (int32 I = 0; I < 10; ++I)
+			{
+				const FLinearColor Face = (I%2) ? Honey : Light;
+				AisleTicket::Triangle(Batch,At,Points[I],Points[(I+1)%10],Layer == 0 ? Edge : Face);
+			}
+		}
+	}
+
+	void Orbit(TArray<FCanvasUVTri>& Batch, FVector2D Center, float Width, float Time, float Remaining)
+	{
+		const float Fade = FMath::Clamp(Remaining/.16f,0.f,1.f);
+		const float Phase = Time*5.4f;
+		const FLinearColor Trail(.66f,.32f,1.f,.88f*Fade);
+		auto Point = [&](float A, float R)
+		{
+			return Center + FVector2D(Width*R*FMath::Cos(A),Width*R*.265f*FMath::Sin(A));
+		};
+		for (int32 I=0; I<3; ++I)
+		{
+			const float A = Phase + I*(2.f*PI/3.f);
+			for (int32 J=0; J<12; ++J)
+			{
+				const float T = A-1.6f+J*.13f;
+				const float D = .004f+.0035f*J;
+				const FVector2D P = Point(T,1.f-D), Q = Point(T,1.f+D);
+				const FVector2D U = Point(T+.13f,1.f+D+.0035f), V = Point(T+.13f,1.f-D-.0035f);
+				AisleTicket::Triangle(Batch,P,Q,U,Trail);
+				AisleTicket::Triangle(Batch,P,U,V,Trail);
+			}
+		}
+		for (int32 I=0; I<3; ++I)
+		{
+			const float A = Phase + I*(2.f*PI/3.f);
+			Star(Batch,Point(A,1.f),Width*(.39f+.06f*FMath::Sin(A))*Fade,A*.7f);
+		}
+	}
+
+	void Draw(UCanvas* Surface, APlayerController* Viewer)
+	{
+		if (!Viewer || !Viewer->GetWorld()) return;
+		UWorld* Scene = Viewer->GetWorld();
+		FVector Eye;
+		FRotator Facing;
+		Viewer->GetPlayerViewPoint(Eye,Facing);
+		const float Time = Scene->GetTimeSeconds();
+		const float Scale = AisleTicket::Unit(Surface->ClipX,Surface->ClipY);
+		if (Scale <= 0.f) return;
+		for (TActorIterator<AAisle_RushCharacter> It(Scene); It; ++It)
+		{
+			AAisle_RushCharacter* Target = *It;
+			if (!IsValid(Target) || Target == Viewer->GetViewTarget() || Target->IsHidden()) continue;
+			const float Left = Target->GetRemainingStunTime();
+			if (Left <= 0.f) continue;
+			const UCapsuleComponent* Body = Target->GetCapsuleComponent();
+			if (!Body) continue;
+			const float HalfHeight = Body->GetScaledCapsuleHalfHeight();
+			const FVector Head = Body->GetComponentLocation() + FVector(0,0,HalfHeight);
+			// Measure projected height separately so moving the orbit cannot shrink it.
+			const float Down = FMath::Clamp(DownCm.GetValueOnGameThread(),-80.f,120.f);
+			const float Size = FMath::Clamp(SizeMultiplier.GetValueOnGameThread(),.4f,3.f);
+			const FVector Anchor = Head + FVector(0,0,HalfHeight*(.31f+.025f*FMath::Sin(Time*7.f))-Down);
+			if (FVector::DotProduct(Anchor-Eye,Facing.Vector()) <= 0.f) continue;
+			FVector2D Pixel, Base, Reference;
+			if (!Viewer->ProjectWorldLocationToScreen(Anchor,Pixel,true) ||
+				!Viewer->ProjectWorldLocationToScreen(Head,Base,true) ||
+				!Viewer->ProjectWorldLocationToScreen(Head+FVector(0,0,HalfHeight*.31f),Reference,true)) continue;
+			const float Gap = static_cast<float>((Reference-Base).Size());
+			if (Gap < 3.f) continue;
+			const float Width = Size*FMath::Clamp(Gap*1.12f,12.f*Scale,56.f*Scale);
+			if (Pixel.X < Width*1.46 || Pixel.X > Surface->ClipX-Width*1.46 ||
+				Pixel.Y < Width*.73 || Pixel.Y > Surface->ClipY-Width*.73) continue;
+			FCollisionQueryParams Query;
+			Query.AddIgnoredActor(Target);
+			if (Viewer->GetPawn()) Query.AddIgnoredActor(Viewer->GetPawn());
+			if (Scene->LineTraceTestByChannel(Eye,Anchor,ECC_Visibility,Query)) continue;
+			TArray<FCanvasUVTri> Batch;
+			Batch.Reserve(132);
+			Orbit(Batch,Pixel,Width,Time,Left);
+			Surface->K2_DrawTriangle(nullptr,Batch);
+		}
+	}
+}
+
+namespace AisleShieldView
+{
+	static TAutoConsoleVariable<float> Strength(TEXT("Aisle.ShieldScreen"), .75f,
+		TEXT("Shield tint for each shielded player's viewport, 0 to 2."));
+	static TAutoConsoleVariable<float> CenterTint(TEXT("Aisle.ShieldCenter"), 0.f,
+		TEXT("Shield center opacity before strength multiplier, 0 to 0.3."));
+
+	static TAutoConsoleVariable<float> HexStrength(TEXT("Aisle.ShieldHex"),1.f,
+		TEXT("Expiry honeycomb on the owner's screen. 0 = off; maximum 2."));
+
+	void DrawCells(AHUD& HUD, float W, float H, float Left, float Amount)
+	{
+		const float Power = FMath::Clamp(HexStrength.GetValueOnGameThread(),0.f,2.f);
+		if (Power <= 0.f || Left > .55f || Left <= 0.f) return;
+		const float Phase = 1.f-Left/.55f;
+		const float Short = FMath::Min(W,H);
+		const float R = FMath::Max(12.f,Short*.045f);
+		const float StepY = R*1.7320508f;
+		const float Stroke = FMath::Max(1.f,R*.058f);
+		constexpr float X[7] = {1,.5f,-.5f,-1,-.5f,.5f,1};
+		constexpr float Y[7] = {0,.8660254f,.8660254f,0,-.8660254f,-.8660254f,0};
+		for (int32 Col=0; Col*1.5f*R < W; ++Col)
+		{
+			const float CX = (Col*1.5f+.25f)*R;
+			for (int32 Row=0; Row*StepY < H; ++Row)
+			{
+				const float CY = (Row+.25f+.5f*(Col%2))*StepY;
+				const float Dist = FMath::Min(FMath::Min(CX,W-CX),FMath::Min(CY,H-CY));
+				const float Depth = FMath::Clamp(Dist/(Short*.205f),0.f,1.f);
+				if (Depth >= 1.f) continue;
+				const float Noise = ((Col*73+Row*37+Row*Col*11)%101)*.01f;
+				const float Start = .21f*Depth+.11f*Noise;
+				const float Show = FMath::Clamp((Phase-Start)/.20f,0.f,1.f);
+				const float Gone = FMath::Clamp((Phase-.47f-.28f*Noise-.07f*Depth)/.18f,0.f,1.f);
+				const float Alpha = FMath::Clamp(.91f*Power*Amount*Show*(1.f-Gone)*(1.f-Depth*Depth),0.f,.85f);
+				if (Alpha < .01f) continue;
+				const float Size = R*(.96f-.32f*Gone);
+				for (int32 K=0; K<6; ++K)
+				{
+					const float AX = CX+Size*X[K], AY = CY+Size*Y[K];
+					const float BX = CX+Size*X[K+1], BY = CY+Size*Y[K+1];
+					const float Pad = Stroke*1.7f;
+					if (AX<Pad || BX<Pad || AY<Pad || BY<Pad || AX>W-Pad || BX>W-Pad || AY>H-Pad || BY>H-Pad) continue;
+					HUD.DrawLine(AX,AY,BX,BY,FLinearColor(.01f,.31f,1.f,.26f*Alpha),Stroke*3.f);
+					HUD.DrawLine(AX,AY,BX,BY,FLinearColor(.21f,.9f,1.f,Alpha),Stroke);
+				}
+			}
+		}
+	}
+
+	void Draw(AHUD& HUD, UCanvas* Surface, APlayerController* Viewer)
+	{
+		const auto* Player = Viewer ? Cast<AAisle_RushCharacter>(Viewer->GetPawn()) : nullptr;
+		if (!IsValid(Player) || Viewer->GetViewTarget() != Player || !Player->HasShield()) return;
+		const float Left = Player->GetRemainingShieldTime();
+		const float W = Surface->ClipX, H = Surface->ClipY;
+		const float Amount = FMath::Clamp(Strength.GetValueOnGameThread(),0.f,2.f);
+		if (Left <= 0.f || W <= 0.f || H <= 0.f || Amount <= 0.f) return;
+		const float Core = FMath::Clamp(CenterTint.GetValueOnGameThread(),0.f,.3f);
+		const float Pulse = Left < 1.f ? .84f+.16f*FMath::Cos(Left*18.849556f) : 1.f;
+		const float Gain = Amount*Pulse*FMath::Clamp(Left/.22f,0.f,1.f);
+
+
+		DrawCells(HUD,W,H,Left,Amount);
+		// No geometry over the aiming area unless center tint is explicitly requested.
+		if (Core > 0.f)
+			HUD.DrawRect(FLinearColor(.01f,.25f,1.f,FMath::Clamp(Core*Gain,0.f,.18f)),0.f,0.f,W,H);
+
+		const int32 Depth = FMath::FloorToInt(FMath::Min(W,H)*.135f);
+		if (Depth < 1) return;
+		const int32 Steps = FMath::Min(Depth,48);
+		for (int32 I=0; I<Steps; ++I)
+		{
+			const float D = static_cast<float>((Depth*I)/Steps);
+			const float Span = static_cast<float>((Depth*(I+1))/Steps)-D;
+			const float T = 1.f-static_cast<float>(I)/Steps;
+			const float Halo = T*T;
+			const float Rim = Halo*Halo*Halo*Halo;
+			const float Alpha = FMath::Clamp(Gain*(.19f*Halo+.25f*Rim),0.f,.48f);
+			const FLinearColor Color(.008f+.035f*Rim,.28f+.47f*Rim,1.f,Alpha);
+			HUD.DrawRect(Color,0.f,D,W,Span);
+			HUD.DrawRect(Color,0.f,H-D-Span,W,Span);
+			HUD.DrawRect(Color,D,0.f,Span,H);
+			HUD.DrawRect(Color,W-D-Span,0.f,Span,H);
+		}
+	}
+}
+
 AAisle_RushHUD::AAisle_RushHUD()
 {
+}
+
+void AAisle_RushHUD::TriggerStunHitmarker(float Duration)
+{
+	if (const UWorld* Scene = GetWorld())
+	{
+		StunMarkerDuration = FMath::Max(Duration, 0.01f);
+		StunMarkerUntil = Scene->GetTimeSeconds() + StunMarkerDuration;
+	}
 }
 
 void AAisle_RushHUD::DrawHUD()
@@ -133,6 +342,9 @@ void AAisle_RushHUD::DrawHUD()
 	const float CenterX = Canvas->ClipX * 0.5f;
 	const float CenterY = Canvas->ClipY * 0.5f;
 	UFont* Font = ReceiptFont ? ReceiptFont.Get() : (GEngine ? GEngine->GetLargeFont() : nullptr);
+
+	AisleShieldView::Draw(*this,Canvas,GetOwningPlayerController());
+	AisleStunStars::Draw(Canvas,GetOwningPlayerController());
 
 	if (bShowCartPrices && Font)
 	{
@@ -204,8 +416,27 @@ void AAisle_RushHUD::DrawHUD()
 	Canvas->K2_DrawPolygon(nullptr, CenterPos, FVector2D(OutlineRadius, OutlineRadius), 24, FLinearColor(0.0f, 0.0f, 0.0f, 0.6f));
 	Canvas->K2_DrawPolygon(nullptr, CenterPos, FVector2D(CurrentRadius, CurrentRadius), 24, DotColor);
 
-	// GTA-style red X around the crosshair when a thrown stun item hits a rival
-	DrawStunHitmarker(CenterPos);
+
+	if (const UWorld* Scene = GetWorld())
+	{
+		const float Remaining = StunMarkerUntil - Scene->GetTimeSeconds();
+		if (Remaining > 0.f)
+		{
+			const float Alpha = FMath::Clamp(Remaining / StunMarkerDuration, 0.f, 1.f);
+			const float Scale = AisleTicket::Unit(Canvas->ClipX, Canvas->ClipY);
+			const float Inner = (8.f + 5.f * Alpha * Alpha) * Scale;
+			const float Outer = Inner + 7.f * Scale;
+			for (int32 I = 0; I < 4; ++I)
+			{
+				const float DX = (I & 1) ? 1.f : -1.f;
+				const float DY = (I & 2) ? 1.f : -1.f;
+				const float X0 = CenterX + DX * Inner, Y0 = CenterY + DY * Inner;
+				const float X1 = CenterX + DX * Outer, Y1 = CenterY + DY * Outer;
+				DrawLine(X0,Y0,X1,Y1,FLinearColor(.1f,.02f,.21f,Alpha),5.f*Scale);
+				DrawLine(X0,Y0,X1,Y1,FLinearColor(1.f,.8f,.08f,Alpha),2.5f*Scale);
+			}
+		}
+	}
 
 	// Power Charge Bar directly below crosshair while holding Right-Click
 	if (bIsChargingThrow)
@@ -302,64 +533,6 @@ void AAisle_RushHUD::DrawHUD()
 	}
 }
 
-void AAisle_RushHUD::TriggerStunHitmarker()
-{
-	if (const UWorld* World = GetWorld())
-	{
-		StunHitmarkerEndTime = World->GetTimeSeconds() + FMath::Max(0.05f, StunHitmarkerDuration);
-	}
-}
-
-void AAisle_RushHUD::DrawStunHitmarker(const FVector2D& CenterPos)
-{
-	if (!bShowStunHitmarker || !Canvas || StunHitmarkerEndTime <= 0.0f)
-	{
-		return;
-	}
-
-	const UWorld* World = GetWorld();
-	if (!World)
-	{
-		return;
-	}
-
-	const float Remaining = StunHitmarkerEndTime - World->GetTimeSeconds();
-	if (Remaining <= 0.0f)
-	{
-		StunHitmarkerEndTime = -1.0f;
-		return;
-	}
-
-	const float Duration = FMath::Max(0.05f, StunHitmarkerDuration);
-	const float Alpha = FMath::Clamp(Remaining / Duration, 0.0f, 1.0f);
-	const float Pop = FMath::Pow(Alpha, 0.6f);
-
-	const float Gap = StunHitmarkerGap + StunHitmarkerPopDistance * Pop;
-	const float Length = StunHitmarkerLength;
-	const float Thickness = StunHitmarkerThickness;
-
-	FLinearColor LineColor = StunHitmarkerColor;
-	LineColor.A *= Alpha;
-
-	const FLinearColor ShadowColor(0.0f, 0.0f, 0.0f, 0.35f * Alpha);
-
-	const FVector2D Dirs[4] = {
-		FVector2D( 0.7071f,  0.7071f),
-		FVector2D(-0.7071f,  0.7071f),
-		FVector2D( 0.7071f, -0.7071f),
-		FVector2D(-0.7071f, -0.7071f)
-	};
-
-	for (const FVector2D& Dir : Dirs)
-	{
-		const FVector2D Start = CenterPos + Dir * Gap;
-		const FVector2D End = CenterPos + Dir * (Gap + Length);
-
-		DrawLine(Start.X, Start.Y, End.X, End.Y, ShadowColor, Thickness + 0.8f);
-		DrawLine(Start.X, Start.Y, End.X, End.Y, LineColor, Thickness);
-	}
-}
-
 void AAisle_RushHUD::DrawTargetPriceBadge(UFont* Font, float CenterX)
 {
 	const UWorld* World = GetWorld();
@@ -418,21 +591,40 @@ void AAisle_RushHUD::DrawTargetPriceBadge(UFont* Font, float CenterX)
 	}
 	if (ReceiptCart.IsValid()) Mine = ReceiptCart->CurrentTotalPrice;
 
-	// Shared random shopping list from GameState (identical for both players).
-	const TArray<FAisleShoppingListItem>& ShoppingList = GS->ShoppingList;
+	// Select up to five distinct shelf products. The checklist is informational only.
+	if (!bReceiptLocked && Now >= NextListSearch)
+	{
+		NextListSearch = Now + 1.f;
+		TMap<FString, AProductItem*> Products;
+		for (TActorIterator<AProductItem> It(GetWorld()); It; ++It)
+		{
+			AProductItem* P = *It;
+			if (!IsValid(P) || P->IsHidden() || P->GetPrice() <= 0.f) continue;
+			const FString Key = ProductKey(P);
+			if (!Key.IsEmpty()) Products.Add(Key,P);
+		}
+		if (Products.Num())
+		{
+			ReceiptKeys.Reset(); ReceiptNames.Reset(); ReceiptIcons.Reset();
+			Products.GetKeys(ReceiptKeys);
+			ReceiptKeys.Sort();
+			if (ReceiptKeys.Num() > 5) ReceiptKeys.SetNum(5);
+			for (const FString& Key : ReceiptKeys)
+			{
+				const AProductItem* P = Products.FindChecked(Key);
+				FString Title = P->GetDisplayName().ToString();
+				ReceiptNames.Add(Title.IsEmpty() ? Key : Title);
+				ReceiptIcons.Add(P->ProductData.Icon);
+			}
+			bReceiptLocked = GS->MatchPhase != EAisleMatchPhase::Countdown;
+		}
+	}
 	TSet<FString> Collected;
 	if (ReceiptCart.IsValid())
 	{
 		for (const auto& Ref : ReceiptCart->GetReceiptItems())
 		{
-			if (const AProductItem* P = Ref.Get())
-			{
-				const FString Key = ProductKey(P);
-				if (!Key.IsEmpty())
-				{
-					Collected.Add(Key);
-				}
-			}
+			if (const AProductItem* P = Ref.Get()) Collected.Add(ProductKey(P));
 		}
 	}
 	auto TextBox = [&](const FString& Str, FLinearColor Tint, float X, float Y, float Width, float Height)
@@ -441,7 +633,7 @@ void AAisle_RushHUD::DrawTargetPriceBadge(UFont* Font, float CenterX)
 	};
 	const float L = 14*S;
 	const float R = W - 184*S;
-	const float Bottom = 51.f + 27.f*ShoppingList.Num();
+	const float Bottom = 51.f + 27.f*ReceiptKeys.Num();
 	DrawRect(Shadow,L+3*S,16*S,176*S,(Bottom-10)*S);
 	DrawRect(Paper,L,12*S,176*S,(Bottom-12)*S);
 	TArray<FCanvasUVTri> Teeth;
@@ -452,30 +644,25 @@ void AAisle_RushHUD::DrawTargetPriceBadge(UFont* Font, float CenterX)
 	}
 	Canvas->K2_DrawTriangle(nullptr,Teeth);
 	int32 Done = 0;
-	for (const FAisleShoppingListItem& Entry : ShoppingList)
-	{
-		if (Collected.Contains(Entry.Key)) ++Done;
-	}
+	for (const FString& Key : ReceiptKeys) if (Collected.Contains(Key)) ++Done;
 	TextBox(TEXT("SHOPPING LIST"),Ink,L+7*S,20,119,17);
-	TextBox(FString::Printf(TEXT("%d/%d"),Done,ShoppingList.Num()),Ink,L+129*S,20,40,17);
+	TextBox(FString::Printf(TEXT("%d/%d"),Done,ReceiptKeys.Num()),Ink,L+129*S,20,40,17);
 	DrawRect(Ink,L+8*S,41*S,160*S,2*S);
 	bool Next = true;
 	const FLinearColor Green = FLinearColor::FromSRGBColor(FColor(39,118,32));
-	for (int32 I=0; I<ShoppingList.Num(); ++I)
+	for (int32 I=0; I<ReceiptKeys.Num(); ++I)
 	{
-		const FAisleShoppingListItem& Entry = ShoppingList[I];
 		const float Y = 47.f + 27.f*I;
-		const bool Checked = Collected.Contains(Entry.Key);
+		const bool Checked = Collected.Contains(ReceiptKeys[I]);
 		if (!Checked && Next)
 		{
 			DrawRect(Gold,L+5*S,Y*S,166*S,25*S);
 			Next = false;
 		}
-		if (UTexture2D* Pic = Entry.Icon.Get())
+		if (UTexture2D* Pic = ReceiptIcons[I].Get())
 			DrawTexture(Pic,L+8*S,(Y+1)*S,23*S,23*S,0,0,1,1);
 		else TextBox(FString::FromInt(I+1),Ink,L+9*S,Y+5,18,14);
-		const FString DisplayTitle = Entry.DisplayName.IsEmpty() ? Entry.Key : Entry.DisplayName.ToString();
-		TextBox(DisplayTitle,Ink,L+33*S,Y+4,108,17);
+		TextBox(ReceiptNames[I],Ink,L+33*S,Y+4,108,17);
 		const float BX = L+148*S;
 		DrawRect(Checked ? Green : Ink,BX,(Y+4)*S,17*S,17*S);
 		if (Checked)
@@ -539,9 +726,7 @@ void AAisle_RushHUD::DrawFinishBanner(UFont* Font, float CenterX)
 		: (bIAmWinner ? TEXT("YOU WIN!") : FString::Printf(TEXT("%s WINS!"), *GS->WinnerName.ToUpper()));
 	const FString SubTitle = GS->bIsDraw
 		? FString::Printf(TEXT("Both carts tied at $%.0f"), GS->WinnerPrice)
-		: ((GS->bWonByTargetPrice && GS->ShoppingList.Num() > 0)
-			? FString::Printf(TEXT("%s completed list & reached $%.0f"), *GS->WinnerName, GS->WinnerPrice)
-			: FString::Printf(TEXT("%s reached $%.0f"), *GS->WinnerName, GS->WinnerPrice));
+		: FString::Printf(TEXT("%s reached $%.0f"), *GS->WinnerName, GS->WinnerPrice);
 
 	const float CenterY = Canvas->ClipY * 0.5f;
 	const float CardW = 340.0f;

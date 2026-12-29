@@ -1,6 +1,8 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Aisle_RushCharacter.h"
+#include "YataPickupAudio.h"
+#include "YataActionAudio.h"
 #include "Animation/AnimInstance.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -358,6 +360,7 @@ void AAisle_RushCharacter::DoCartInteract()
 	if (NearestCart)
 	{
 		HeldCart = NearestCart;
+		UYataPickupAudio::PlayCart(this);
 		HeldCartForwardDistance = FMath::Clamp(FVector::Dist2D(MyLoc, NearestCart->GetActorLocation()), 115.0f, 155.0f);
 		HeldCartZOffset = NearestCart->GetActorLocation().Z - MyLoc.Z;
 
@@ -394,6 +397,7 @@ void AAisle_RushCharacter::DoCartInteract()
 void AAisle_RushCharacter::ResetThrowCharge()
 {
 	bIsChargingThrow = false;
+	UYataActionAudio::StopCharge(this);
 	ThrowChargeTime = 0.0f;
 	if (GrabComponent)
 	{
@@ -442,6 +446,7 @@ void AAisle_RushCharacter::DoThrow()
 	}
 
 	bIsChargingThrow = true;
+	UYataActionAudio::Charge(this,MaxChargeTime);
 	ThrowChargeTime = 0.0f;
 	GrabComponent->SetThrowChargeRatio(0.0f);
 }
@@ -528,6 +533,7 @@ void AAisle_RushCharacter::ApplyStun(float Duration)
 	if (!bIsStunned)
 	{
 		bIsStunned = true;
+		UYataActionAudio::Stun(this);
 
 		if (AController* PC = GetController())
 		{

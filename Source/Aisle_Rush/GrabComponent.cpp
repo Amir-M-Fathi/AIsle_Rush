@@ -1,6 +1,8 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "GrabComponent.h"
+#include "YataPickupAudio.h"
+#include "YataActionAudio.h"
 #include "ProductItem.h"
 #include "Camera/CameraComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -337,6 +339,7 @@ bool UGrabComponent::TryGrab()
 	if (Handle->GetGrabbedComponent())
 	{
 		OnObjectGrabbed.Broadcast(HitComponent);
+		UYataPickupAudio::PlayItem(GetOwner());
 		return true;
 	}
 
@@ -456,6 +459,7 @@ void UGrabComponent::ThrowObject(float ImpulseStrength, float ChargeRatio)
 			ProductItem->MarkAsThrown(GetOwner(), 4.0f, ChargeRatio);
 		}
 		HeldComponent->AddImpulse(ViewRotation.Vector() * ImpulseStrength, NAME_None, true);
+		UYataActionAudio::Launch(GetOwner(),HeldComponent,ChargeRatio);
 	}
 }
 
