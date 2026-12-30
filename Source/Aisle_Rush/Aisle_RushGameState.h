@@ -113,6 +113,14 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Match|Result")
 	bool bWonByTargetPrice = false;
 
+	/** Number of shopping list items checked by the winner (or tied count on draw) */
+	UPROPERTY(BlueprintReadOnly, Category = "Match|Result")
+	int32 WinnerChecklistCount = 0;
+
+	/** Total number of items in the shopping list when the match ended */
+	UPROPERTY(BlueprintReadOnly, Category = "Match|Result")
+	int32 WinnerChecklistRequired = 0;
+
 	UPROPERTY(BlueprintReadOnly, Category = "Match|Score")
 	TArray<FAisleCompetitorScore> Competitors;
 
@@ -175,5 +183,6 @@ public:
 	void SetCountdownTime(float NewTime);
 	void SetTargetPrice(float NewTargetPrice);
 	void SetWinnerResult(const FString& InWinnerName, float InWinnerPrice, bool bInWinnerIsPlayer, bool bInIsDraw, int32 InWinnerPlayerIndex = -1, bool bInWonByTargetPrice = false);
+	void SetWinnerChecklistScore(int32 InCheckedCount, int32 InRequiredCount);
 	void ClearWinnerResult();
 };

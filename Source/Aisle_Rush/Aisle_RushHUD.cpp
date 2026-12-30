@@ -591,8 +591,31 @@ void AAisle_RushHUD::DrawTargetPriceBadge(UFont* Font, float CenterX)
 	}
 	if (ReceiptCart.IsValid()) Mine = ReceiptCart->CurrentTotalPrice;
 
-	// Select up to five distinct shelf products. The checklist is informational only.
-	if (!bReceiptLocked && Now >= NextListSearch)
+	// Keep the top-left checklist synchronized with the authoritative GameState shopping list.
+	if (GS->ShoppingList.Num() > 0)
+	{
+		bool bListMatches = (ReceiptKeys.Num() == GS->ShoppingList.Num());
+		if (bListMatches)
+		{
+			for (int32 I = 0; I < GS->ShoppingList.Num(); ++I)
+			{
+				if (ReceiptKeys[I] != GS->ShoppingList[I].Key) { bListMatches = false; break; }
+			}
+		}
+		if (!bListMatches)
+		{
+			ReceiptKeys.Reset(); ReceiptNames.Reset(); ReceiptIcons.Reset();
+			for (const FAisleShoppingListItem& Entry : GS->ShoppingList)
+			{
+				ReceiptKeys.Add(Entry.Key);
+				const FString Title = Entry.DisplayName.ToString();
+				ReceiptNames.Add(Title.IsEmpty() ? Entry.Key : Title);
+				ReceiptIcons.Add(Entry.Icon);
+			}
+			bReceiptLocked = true;
+		}
+	}
+	else if (!bReceiptLocked && Now >= NextListSearch)
 	{
 		NextListSearch = Now + 1.f;
 		TMap<FString, AProductItem*> Products;
@@ -600,7 +623,7 @@ void AAisle_RushHUD::DrawTargetPriceBadge(UFont* Font, float CenterX)
 		{
 			AProductItem* P = *It;
 			if (!IsValid(P) || P->IsHidden() || P->GetPrice() <= 0.f) continue;
-			const FString Key = ProductKey(P);
+			const FString Key = AAisle_RushGameState::MakeShoppingListKey(P->ProductData);
 			if (!Key.IsEmpty()) Products.Add(Key,P);
 		}
 		if (Products.Num())
@@ -624,7 +647,7 @@ void AAisle_RushHUD::DrawTargetPriceBadge(UFont* Font, float CenterX)
 	{
 		for (const auto& Ref : ReceiptCart->GetReceiptItems())
 		{
-			if (const AProductItem* P = Ref.Get()) Collected.Add(ProductKey(P));
+			if (const AProductItem* P = Ref.Get()) Collected.Add(AAisle_RushGameState::MakeShoppingListKey(P->ProductData));
 		}
 	}
 	auto TextBox = [&](const FString& Str, FLinearColor Tint, float X, float Y, float Width, float Height)
@@ -725,8 +748,12 @@ void AAisle_RushHUD::DrawFinishBanner(UFont* Font, float CenterX)
 		? TEXT("DRAW!")
 		: (bIAmWinner ? TEXT("YOU WIN!") : FString::Printf(TEXT("%s WINS!"), *GS->WinnerName.ToUpper()));
 	const FString SubTitle = GS->bIsDraw
-		? FString::Printf(TEXT("Both carts tied at $%.0f"), GS->WinnerPrice)
-		: FString::Printf(TEXT("%s reached $%.0f"), *GS->WinnerName, GS->WinnerPrice);
+		? (GS->WinnerChecklistRequired > 0
+			? FString::Printf(TEXT("Both tied at %d/%d checked"), GS->WinnerChecklistCount, GS->WinnerChecklistRequired)
+			: TEXT("Both players tied"))
+		: (GS->WinnerChecklistRequired > 0
+			? FString::Printf(TEXT("%s checked %d/%d items"), *GS->WinnerName, GS->WinnerChecklistCount, GS->WinnerChecklistRequired)
+			: FString::Printf(TEXT("%s won the match"), *GS->WinnerName));
 
 	const float CenterY = Canvas->ClipY * 0.5f;
 	const float CardW = 340.0f;

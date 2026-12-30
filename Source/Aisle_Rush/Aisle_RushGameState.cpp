@@ -238,6 +238,12 @@ void AAisle_RushGameState::SetWinnerResult(const FString& InWinnerName, float In
 	OnMatchFinished.Broadcast(WinnerName, WinnerPrice, bIsDraw);
 }
 
+void AAisle_RushGameState::SetWinnerChecklistScore(int32 InCheckedCount, int32 InRequiredCount)
+{
+	WinnerChecklistCount = FMath::Max(0, InCheckedCount);
+	WinnerChecklistRequired = FMath::Max(0, InRequiredCount);
+}
+
 void AAisle_RushGameState::ClearWinnerResult()
 {
 	WinnerName.Reset();
@@ -246,4 +252,6 @@ void AAisle_RushGameState::ClearWinnerResult()
 	bWinnerIsPlayer = false;
 	bIsDraw = false;
 	bWonByTargetPrice = false;
+	WinnerChecklistCount = 0;
+	WinnerChecklistRequired = 0;
 }

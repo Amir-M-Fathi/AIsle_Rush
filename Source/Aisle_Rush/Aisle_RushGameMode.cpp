@@ -582,6 +582,8 @@ bool AAisle_RushGameMode::TryCheckoutCart(AActor* CartActor, AActor* PlayerActor
 		: Tracker->OwnerDisplayName;
 
 	AisleGS->SetCompetitorScore(OwnerActor, Tracker->CurrentTotalPrice, Tracker->CurrentItemCount);
+	const int32 RequiredCount = AisleGS->ShoppingList.Num();
+	AisleGS->SetWinnerChecklistScore(RequiredCount, RequiredCount);
 	AisleGS->SetWinnerResult(WinnerName, Tracker->CurrentTotalPrice, true, false, WinnerIdx, true);
 	AisleGS->SetMatchPhase(EAisleMatchPhase::Finished);
 	return true;
@@ -648,22 +650,78 @@ void AAisle_RushGameMode::FinishMatch()
 
 void AAisle_RushGameMode::EvaluateWinner(AAisle_RushGameState* AisleGS)
 {
-	// When the timer hits 0:00, whoever has the highest total price in their cart wins.
-	TArray<FAisleCompetitorScore> Ranked = AisleGS->GetLeaderboardSorted();
+	// When the timer hits 0:00, whoever has the most checked shopping-list items in their cart wins.
+	// If the top two competitors have the same checklist count, the match is a DRAW.
+	UWorld* World = GetWorld();
+	TMap<AActor*, UCartScoreTrackerComponent*> CartByOwner;
+	if (World)
+	{
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (UCartScoreTrackerComponent* Tracker = It->FindComponentByClass<UCartScoreTrackerComponent>())
+			{
+				if (AActor* CartOwner = Tracker->OwnerPlayer.Get())
+				{
+					Tracker->RefreshCartScore();
+					CartByOwner.Add(CartOwner, Tracker);
+				}
+			}
+		}
+	}
+
+	struct FChecklistRank
+	{
+		FAisleCompetitorScore Score;
+		int32 CheckedCount = 0;
+	};
+
+	const int32 RequiredCount = AisleGS->ShoppingList.Num();
+	TArray<FChecklistRank> Ranked;
+	for (const FAisleCompetitorScore& Entry : AisleGS->Competitors)
+	{
+		AActor* EntryOwner = Entry.ActorRef.Get();
+		if (!EntryOwner)
+		{
+			continue;
+		}
+		int32 CheckedCount = 0;
+		if (UCartScoreTrackerComponent* const* FoundTracker = CartByOwner.Find(EntryOwner))
+		{
+			int32 DummyRequired = 0;
+			CheckedCount = AisleGS->GetCartShoppingListProgress(*FoundTracker, DummyRequired);
+		}
+		FChecklistRank RankEntry;
+		RankEntry.Score = Entry;
+		RankEntry.CheckedCount = CheckedCount;
+		Ranked.Add(RankEntry);
+	}
+
 	if (Ranked.Num() == 0)
 	{
+		AisleGS->SetWinnerChecklistScore(0, RequiredCount);
 		AisleGS->SetWinnerResult(TEXT("No Winner"), 0.0f, false, true, -1, false);
 		return;
 	}
 
-	if (Ranked.Num() >= 2 && FMath::IsNearlyEqual(Ranked[0].TotalPrice, Ranked[1].TotalPrice))
+	Ranked.Sort([](const FChecklistRank& A, const FChecklistRank& B)
 	{
-		AisleGS->SetWinnerResult(TEXT("DRAW"), Ranked[0].TotalPrice, false, true, -1, false);
+		if (A.CheckedCount != B.CheckedCount)
+		{
+			return A.CheckedCount > B.CheckedCount;
+		}
+		return A.Score.bIsPlayer && !B.Score.bIsPlayer;
+	});
+
+	if (Ranked.Num() >= 2 && Ranked[0].CheckedCount == Ranked[1].CheckedCount)
+	{
+		AisleGS->SetWinnerChecklistScore(Ranked[0].CheckedCount, RequiredCount);
+		AisleGS->SetWinnerResult(TEXT("DRAW"), Ranked[0].Score.TotalPrice, false, true, -1, false);
 		return;
 	}
 
-	const int32 WinnerIdx = ResolvePlayerIndex(Ranked[0].ActorRef.Get());
-	AisleGS->SetWinnerResult(Ranked[0].CompetitorName, Ranked[0].TotalPrice, Ranked[0].bIsPlayer, false, WinnerIdx, false);
+	const int32 WinnerIdx = ResolvePlayerIndex(Ranked[0].Score.ActorRef.Get());
+	AisleGS->SetWinnerChecklistScore(Ranked[0].CheckedCount, RequiredCount);
+	AisleGS->SetWinnerResult(Ranked[0].Score.CompetitorName, Ranked[0].Score.TotalPrice, Ranked[0].Score.bIsPlayer, false, WinnerIdx, false);
 }
 
 void AAisle_RushGameMode::UpdateMatchTick()
