@@ -111,6 +111,21 @@ void AAisle_RushGameMode::BuildShuffledSpawnList()
 
 AActor* AAisle_RushGameMode::ChoosePlayerStart_Implementation(AController* Player)
 {
+    // YR_CORNERS_PICK: use tagged starts regardless of NextSpawnIndex.
+    if (Player && GetWorld())
+    {
+        const bool bYRFirst = Player == UGameplayStatics::GetPlayerController(GetWorld(), 0);
+        const bool bYRSecond = Player == UGameplayStatics::GetPlayerController(GetWorld(), 1);
+        if (bYRFirst || bYRSecond)
+        {
+            const FName YRTag(bYRFirst ? TEXT("YR01_P1") : TEXT("YR01_P2"));
+            for (TActorIterator<APlayerStart> YRIt(GetWorld()); YRIt; ++YRIt)
+            {
+                if (YRIt->PlayerStartTag == YRTag) return *YRIt;
+            }
+        }
+    }
+
 	TArray<APlayerStart*> Starts;
 	for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It)
 	{
@@ -145,6 +160,34 @@ void AAisle_RushGameMode::EnsureSecondLocalPlayer()
 
 void AAisle_RushGameMode::SeparatePlayersIfTooClose()
 {
+    // YR_CORNERS_ALIGN: both pawns now exist in normal split-screen startup.
+    // Correct an early fallback before RegisterAllLocalPlayers creates the carts.
+    if (UWorld* YRWorld = GetWorld())
+    {
+        APlayerStart* YRLeft = nullptr;
+        APlayerStart* YRRight = nullptr;
+        for (TActorIterator<APlayerStart> YRIt(YRWorld); YRIt; ++YRIt)
+        {
+            if (YRIt->PlayerStartTag == FName(TEXT("YR01_P1"))) YRLeft = *YRIt;
+            if (YRIt->PlayerStartTag == FName(TEXT("YR01_P2"))) YRRight = *YRIt;
+        }
+        if (YRLeft && YRRight)
+        {
+            for (int32 YRI = 0; YRI < 2; ++YRI)
+            {
+                APlayerController* YRPC = UGameplayStatics::GetPlayerController(YRWorld, YRI);
+                APawn* YRPawn = YRPC ? YRPC->GetPawn() : nullptr;
+                if (!YRPawn) continue;
+                APlayerStart* YRStart = YRI == 0 ? YRLeft : YRRight;
+                const FRotator YRRot(0.f, YRStart->GetActorRotation().Yaw, 0.f);
+                YRPawn->SetActorLocationAndRotation(YRStart->GetActorLocation(), YRRot,
+                    false, nullptr, ETeleportType::TeleportPhysics);
+                YRPC->SetControlRotation(YRRot);
+            }
+            return;
+        }
+    }
+
 	UWorld* World = GetWorld();
 	if (!World)
 	{

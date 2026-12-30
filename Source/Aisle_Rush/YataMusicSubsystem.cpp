@@ -16,7 +16,13 @@ namespace YataMusic
         bIsMenu = Level == TEXT("MainMenu_Level");
         if (bIsMenu)
             return TEXT("/Game/MyStuff/Audio/YataMusic/Yata_Menu.Yata_Menu");
-        if (Level == TEXT("Shop_Layout") || Level == TEXT("Shop_Level"))
+        const FString Prefix = TEXT("Shop_Level");
+        bool bShop = Level.StartsWith(Prefix, ESearchCase::IgnoreCase);
+        for (int32 Index = Prefix.Len(); bShop && Index < Level.Len(); ++Index)
+        {
+            bShop = FChar::IsDigit(Level[Index]);
+        }
+        if (Level == TEXT("Shop_Layout") || bShop)
             return TEXT("/Game/MyStuff/Audio/YataMusic/Yata_Gameplay.Yata_Gameplay");
         return nullptr;
     }
