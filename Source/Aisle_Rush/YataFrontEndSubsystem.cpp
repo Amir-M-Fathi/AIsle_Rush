@@ -386,27 +386,27 @@ class SYataFront : public SCompoundWidget
         else
         {
             const TCHAR* Lines[]={
-                TEXT("بلک فرایدی در یاتا  |  آخرین نان"),
-                TEXT("صبح بلک فرایدی، دو رفیق جلوی درِ یاتا با هم قول گذاشتند"),
-                TEXT("هر کدام زودتر خریدش را تمام کرد، برای دیگری صبحانه بخرد."),
-                TEXT("درها که باز شد، از بلندگو شنیدند: «فقط سه دقیقه وقت دارید!»"),
-                TEXT("دو دقیقه و پنجاه ثانیه بعد، هر دو به قفسه‌ی نان رسیدند."),
-                TEXT("دو فهرست خرید، دو سبد پُر و فقط یک نان!"),
-                TEXT("حالا شما بگویید، صبحانه مهمان کیست؟"),
-                TEXT("«یاتا راش» را برای فروشگاه خیالی «یاتا» ساختیم تا نشان بدهیم"),
-                TEXT("چطور می‌شود محصولات و تخفیف‌های فروشگاه‌هایی مثل والمارت"),
-                TEXT("یا شهروند را به ماجرای یک بازی تبلیغاتی تبدیل کرد.")};
+                TEXT("Black Friday at Yata  |  The Last Loaf"),
+                TEXT("On Black Friday morning, two friends made a pact outside Yata:"),
+                TEXT("whoever finishes shopping first buys breakfast for the other."),
+                TEXT("As the doors swung open, the loudspeaker boomed: \"You only have three minutes!\""),
+                TEXT("Two minutes and fifty seconds later, both reached the bread aisle."),
+                TEXT("Two shopping lists, two full carts, and only one loaf left!"),
+                TEXT("So tell us - who's buying breakfast?"),
+                TEXT("We built \"Yata Rush\" for the fictional store \"Yata\" to show"),
+                TEXT("how products and discounts from stores like Walmart"),
+                TEXT("or Shahrvand can be turned into an advergame adventure.")};
             int32 Line=0;
             for (const TCHAR* Copy: Lines)
             {
-                Body->AddSlot().AutoHeight().HAlign(HAlign_Right).Padding(0,Line==7?18:3,0,3)
+                Body->AddSlot().AutoHeight().HAlign(HAlign_Left).Padding(0,Line==7?18:3,0,3)
                     [Label(Copy,Line==0?24:20,(Line==0 || Line==6)?Gold:Cream)];
                 ++Line;
             }
             Body->AddSlot().AutoHeight().Padding(0,24,0,5)[Label(TEXT("Mehrdad Ashjaee   /   Amirmohammad Fathi"),21,Gold)];
-            Body->AddSlot().AutoHeight().HAlign(HAlign_Right).Padding(0,12,0,4)
-                [Label(TEXT("بخشی از مدل‌های سه‌بعدی بازی از مجموعه‌های کِنی انتخاب شده‌اند."),18,Cream)];
-            Body->AddSlot().AutoHeight().HAlign(HAlign_Right)
+            Body->AddSlot().AutoHeight().HAlign(HAlign_Left).Padding(0,12,0,4)
+                [Label(TEXT("Selected 3D models in this game are sourced from Kenney's asset packs."),18,Cream)];
+            Body->AddSlot().AutoHeight().HAlign(HAlign_Left)
             [
                 SNew(SButton)
                 .ButtonStyle(&FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("NoBorder"))
